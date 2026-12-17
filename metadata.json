@@ -1,0 +1,6 @@
+{
+  "name": "Glittarz — The Marketplace",
+  "description": "Quality. Value. Delivered. Nigeria's mobile-first curated commercial marketplace with transparent Naira pricing, zone-based delivery, vendor storefronts, and role-based operations.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
