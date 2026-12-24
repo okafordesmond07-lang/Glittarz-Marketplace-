@@ -1,5 +1,5 @@
-import { onAuthStateChanged, User } from 'firebase/auth';
-import { useCallback, useEffect, useState } from 'react';
+import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AdminDashboardView } from './components/AdminDashboardView';
 import { CartCheckoutDrawer } from './components/CartCheckoutDrawer';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -9,41 +9,59 @@ import { HelpView } from './components/HelpView';
 import { HomeView } from './components/HomeView';
 import { OrdersAccountView } from './components/OrdersAccountView';
 import { ProductDetailView } from './components/ProductDetailView';
+import { ResellerView } from './components/ResellerView';
 import { ShopView } from './components/ShopView';
-import { VendorDirectoryView, VendorStorefrontView } from './components/VendorView';
+import { VendorView } from './components/VendorView';
 import {
+  BOOTSTRAP_OWNER_EMAIL,
+  DEFAULT_MARKETPLACE_SETTINGS,
   LAUNCH_CATEGORIES,
   LAUNCH_DELIVERY_ZONES,
   LAUNCH_PRODUCTS,
   LAUNCH_PROMOTIONS,
   LAUNCH_VENDORS,
 } from './data/launchCatalog';
-import { auth, signInWithGooglePopup, signOutAccount } from './firebase';
+import { auth, googleProvider } from './firebase';
 import {
   ensureUserProfile,
   fetchCustomerOrders,
+  fetchMyResellerProfile,
   fetchSavedAddresses,
+  fetchStaffRole,
   fetchStorefrontCatalog,
-  resolveUserStaffRole,
+  fetchUserCloudCart,
+  fetchUserNotifications,
+  fetchUserWishlist,
+  saveUserCloudCart,
+  saveUserWishlist,
 } from './services/marketplaceService';
 import {
-  AppView,
   CartItem,
   Category,
   DeliveryZone,
+  getEffectiveProductPrice,
+  getEffectiveProductStock,
+  MarketplaceSettings,
+  NotificationItem,
   Order,
   Product,
+  ProductVariant,
   Promotion,
+  Reseller,
   SavedAddress,
   StaffRole,
   UserProfile,
   Vendor,
+  ViewRoute,
 } from './types';
 
-const CART_STORAGE_KEY = 'glittarz_marketplace_bag_v1';
-const GUEST_ORDERS_STORAGE_KEY = 'glittarz_marketplace_guest_orders_v1';
+const CART_STORAGE_KEY = 'glittarz_cart_v2';
+const WISHLIST_STORAGE_KEY = 'glittarz_wishlist_v2';
+const RECENT_STORAGE_KEY = 'glittarz_recent_v2';
+const GUEST_ORDERS_KEY = 'glittarz_guest_orders_v2';
+const REFERRAL_STORAGE_KEY = 'glittarz_ref_code_v2';
 
-function loadStoredJson<T>(key: string, fallback: T): T {
+function readJsonStorage<T>(key: string, fallback: T): T {
   try {
     const raw = localStorage.getItem(key);
     return raw ? (JSON.parse(raw) as T) : fallback;
@@ -52,435 +70,574 @@ function loadStoredJson<T>(key: string, fallback: T): T {
   }
 }
 
-function MarketplaceShell() {
-  const [view, setView] = useState<AppView>('home');
-  const [selectedCategoryId, setSelectedCategoryId] = useState<string>('all');
-  const [shopSearch, setShopSearch] = useState<string>('');
-  const [activeProductSlug, setActiveProductSlug] = useState<string>('');
-  const [activeVendorSlug, setActiveVendorSlug] = useState<string>('');
-  const [trackOrderNumber, setTrackOrderNumber] = useState<string>('');
+export default function App() {
+  const [view, setView] = useState<ViewRoute>('home');
+  const [selectedProductSlug, setSelectedProductSlug] = useState('');
+  const [selectedVendorSlug, setSelectedVendorSlug] = useState('');
+  const [shopInitialSearch, setShopInitialSearch] = useState('');
+  const [shopInitialCategoryId, setShopInitialCategoryId] = useState('');
 
-  // Storefront Catalog State
+  // Storefront data
   const [categories, setCategories] = useState<Category[]>(LAUNCH_CATEGORIES);
   const [vendors, setVendors] = useState<Vendor[]>(LAUNCH_VENDORS);
   const [products, setProducts] = useState<Product[]>(LAUNCH_PRODUCTS);
   const [deliveryZones, setDeliveryZones] = useState<DeliveryZone[]>(LAUNCH_DELIVERY_ZONES);
   const [promotions, setPromotions] = useState<Promotion[]>(LAUNCH_PROMOTIONS);
-  const [fromFirestore, setFromFirestore] = useState<boolean>(false);
+  const [settings, setSettings] = useState<MarketplaceSettings>(DEFAULT_MARKETPLACE_SETTINGS);
 
-  // Auth & Account State
+  // User, Auth & RBAC
   const [user, setUser] = useState<User | null>(null);
-  const [staffRole, setStaffRole] = useState<StaffRole | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [staffRole, setStaffRole] = useState<StaffRole | null>(null);
+  const [myResellerProfile, setMyResellerProfile] = useState<Reseller | null>(null);
+  const [customerOrders, setCustomerOrders] = useState<Order[]>([]);
   const [savedAddresses, setSavedAddresses] = useState<SavedAddress[]>([]);
-  const [cloudOrders, setCloudOrders] = useState<Order[]>([]);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
 
-  // Cart & Guest Order State
-  const [cart, setCart] = useState<CartItem[]>(() => loadStoredJson<CartItem[]>(CART_STORAGE_KEY, []));
-  const [guestOrders, setGuestOrders] = useState<Order[]>(() =>
-    loadStoredJson<Order[]>(GUEST_ORDERS_STORAGE_KEY, []),
-  );
+  // Cart, Wishlist, Recently Viewed, Guest Orders & Reseller Referral Attribution
   const [cartOpen, setCartOpen] = useState(false);
-  const [toast, setToast] = useState<string>('');
+  const [cartItems, setCartItems] = useState<CartItem[]>(() => readJsonStorage(CART_STORAGE_KEY, []));
+  const [wishlistIds, setWishlistIds] = useState<string[]>(() => readJsonStorage(WISHLIST_STORAGE_KEY, []));
+  const [recentlyViewedIds, setRecentlyViewedIds] = useState<string[]>(() => readJsonStorage(RECENT_STORAGE_KEY, []));
+  const [guestOrders, setGuestOrders] = useState<Order[]>(() => readJsonStorage(GUEST_ORDERS_KEY, []));
+  const [activeReferralCode, setActiveReferralCode] = useState<string>(() => {
+    try {
+      return sessionStorage.getItem(REFERRAL_STORAGE_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
+  const [toast, setToast] = useState('');
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
-    window.setTimeout(() => {
-      setToast((curr) => (curr === msg ? '' : curr));
-    }, 2600);
+    setTimeout(() => setToast(''), 3000);
   }, []);
 
-  // Persist cart & guest orders locally
-  useEffect(() => {
-    try {
-      localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(cart));
-    } catch {
-      // ignore quota errors
-    }
-  }, [cart]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(GUEST_ORDERS_STORAGE_KEY, JSON.stringify(guestOrders));
-    } catch {
-      // ignore quota errors
-    }
-  }, [guestOrders]);
-
-  const reloadCatalog = useCallback(async (asStaff = false) => {
-    const snap = await fetchStorefrontCatalog(asStaff);
+  const loadStorefront = useCallback(async () => {
+    const snap = await fetchStorefrontCatalog(false);
     setCategories(snap.categories);
     setVendors(snap.vendors);
     setProducts(snap.products);
     setDeliveryZones(snap.deliveryZones);
     setPromotions(snap.promotions);
-    setFromFirestore(snap.fromFirestore);
+    setSettings(snap.settings);
   }, []);
 
-  const refreshAccount = useCallback(async (activeUser: User | null) => {
-    if (!activeUser) {
-      setProfile(null);
-      setSavedAddresses([]);
-      setCloudOrders([]);
-      setStaffRole(null);
-      return;
-    }
-    const role = await resolveUserStaffRole(
-      activeUser.uid,
-      activeUser.email,
-      activeUser.emailVerified,
-    );
-    setStaffRole(role);
+  const loadAccountData = useCallback(async (u: User) => {
+    try {
+      const [prof, staff, ords, addrs, notifs, wish, resProf, cloudCart] = await Promise.all([
+        ensureUserProfile(u),
+        fetchStaffRole(u.uid),
+        fetchCustomerOrders(u.uid),
+        fetchSavedAddresses(u.uid),
+        fetchUserNotifications(u.uid),
+        fetchUserWishlist(u.uid),
+        fetchMyResellerProfile(u.uid),
+        fetchUserCloudCart(u.uid),
+      ]);
+      setProfile(prof);
+      setStaffRole(staff?.role || null);
+      setCustomerOrders(ords);
+      setSavedAddresses(addrs);
+      setNotifications(notifs);
+      setMyResellerProfile(resProf);
 
-    if (activeUser.emailVerified) {
+      // Merge cloud wishlist with local wishlist
+      setWishlistIds((local) => {
+        const merged = Array.from(new Set([...local, ...wish]));
+        localStorage.setItem(WISHLIST_STORAGE_KEY, JSON.stringify(merged));
+        return merged;
+      });
+
+      // Merge cloud cart if local cart is empty
+      if (cloudCart.length > 0) {
+        setCartItems((local) => (local.length > 0 ? local : cloudCart));
+      }
+    } catch (err) {
+      console.warn('Account sync warning:', err);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadStorefront();
+
+    // Parse URL parameters (?product=<slug>, ?vendor=<slug>, ?ref=<CODE>)
+    const params = new URLSearchParams(window.location.search);
+    const refParam = params.get('ref');
+    if (refParam && /^[A-Za-z0-9_-]{4,24}$/.test(refParam.trim())) {
+      const cleanRef = refParam.trim().toUpperCase();
+      setActiveReferralCode(cleanRef);
       try {
-        const userProf = await ensureUserProfile(
-          activeUser.uid,
-          activeUser.displayName || 'Customer',
-          activeUser.email || '',
-        );
-        setProfile(userProf);
-        const [addrs, ords] = await Promise.all([
-          fetchSavedAddresses(activeUser.uid),
-          fetchCustomerOrders(activeUser.uid),
-        ]);
-        setSavedAddresses(addrs);
-        setCloudOrders(ords);
-      } catch (err) {
-        console.warn('Account sync warning:', err);
+        sessionStorage.setItem(REFERRAL_STORAGE_KEY, cleanRef);
+      } catch {
+        // ignore
       }
     }
-  }, []);
-
-  // Initial load + URL deep-linking (?product=... or ?vendor=...)
-  useEffect(() => {
-    void reloadCatalog(false);
-    const params = new URLSearchParams(window.location.search);
-    const productParam = params.get('product');
+    const prodParam = params.get('product');
     const vendorParam = params.get('vendor');
-    if (productParam) {
-      setActiveProductSlug(productParam);
+    if (prodParam) {
+      setSelectedProductSlug(prodParam);
       setView('product');
     } else if (vendorParam) {
-      setActiveVendorSlug(vendorParam);
-      setView('vendor-detail');
+      setSelectedVendorSlug(vendorParam);
+      setView('vendors');
     }
-  }, [reloadCatalog]);
 
-  // Auth listener
-  useEffect(() => {
-    const unsub = onAuthStateChanged(auth, (nextUser) => {
-      setUser(nextUser);
-      void refreshAccount(nextUser);
+    const unsub = onAuthStateChanged(auth, (firebaseUser) => {
+      setUser(firebaseUser);
+      if (firebaseUser) {
+        void loadAccountData(firebaseUser);
+      } else {
+        setProfile(null);
+        setStaffRole(null);
+        setCustomerOrders([]);
+        setSavedAddresses([]);
+        setNotifications([]);
+        setMyResellerProfile(null);
+      }
     });
-    return unsub;
-  }, [refreshAccount]);
+    return () => unsub();
+  }, [loadStorefront, loadAccountData]);
 
-  // Reload full catalogue when entering staff view
+  // Persist cart to localStorage & Firestore for signed-in users
   useEffect(() => {
-    if (view === 'admin' && staffRole) {
-      void reloadCatalog(true);
-    }
-  }, [view, staffRole, reloadCatalog]);
-
-  const updateUrlParam = (key?: 'product' | 'vendor', value?: string) => {
     try {
-      const url = new URL(window.location.href);
-      url.searchParams.delete('product');
-      url.searchParams.delete('vendor');
-      if (key && value) {
-        url.searchParams.set(key, value);
-      }
-      window.history.replaceState({}, '', url.toString());
+      localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(cartItems));
     } catch {
-      // ignore in restricted iframe environments
+      // ignore
     }
-  };
-
-  const navigate = (nextView: AppView) => {
-    setView(nextView);
-    if (nextView !== 'product' && nextView !== 'vendor-detail') {
-      updateUrlParam();
+    if (user) {
+      void saveUserCloudCart(user.uid, cartItems);
     }
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
+  }, [cartItems, user]);
 
-  const openProduct = (slug: string) => {
-    setActiveProductSlug(slug);
-    setView('product');
-    updateUrlParam('product', slug);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
-
-  const openVendor = (slug: string) => {
-    setActiveVendorSlug(slug);
-    setView('vendor-detail');
-    updateUrlParam('vendor', slug);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
-
-  const selectCategory = (categoryId: string) => {
-    setSelectedCategoryId(categoryId);
-    setView('shop');
-    updateUrlParam();
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
-
-  const openShop = (search = '') => {
-    setShopSearch(search);
-    setSelectedCategoryId('all');
-    setView('shop');
-    updateUrlParam();
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
-
-  const addToCart = (
-    product: Product,
-    quantity = 1,
-    variants?: { size?: string; colour?: string; model?: string },
-  ) => {
-    const size = variants?.size ?? product.sizes[0];
-    const colour = variants?.colour ?? product.colours[0];
-    const model = variants?.model ?? product.models[0];
-
-    setCart((prev) => {
-      const idx = prev.findIndex(
-        (item) =>
-          item.productId === product.id &&
-          item.selectedSize === size &&
-          item.selectedColour === colour &&
-          item.selectedModel === model,
-      );
-      if (idx >= 0) {
-        const next = [...prev];
-        next[idx] = { ...next[idx], quantity: next[idx].quantity + quantity };
-        return next;
-      }
-      return [
-        ...prev,
-        {
-          productId: product.id,
-          slug: product.slug,
-          name: product.name,
-          sku: product.sku,
-          vendorId: product.vendorId,
-          categoryId: product.categoryId,
-          price: product.price,
-          quantity,
-          image: product.images[0] || '',
-          selectedSize: size,
-          selectedColour: colour,
-          selectedModel: model,
-        },
-      ];
-    });
-    showToast(`Added "${product.name}" to bag`);
-  };
-
-  const handleUpdateQty = (index: number, qty: number) => {
-    setCart((prev) => {
-      if (qty <= 0) return prev.filter((_, i) => i !== index);
-      const next = [...prev];
-      next[index] = { ...next[index], quantity: qty };
-      return next;
-    });
-  };
-
-  const handleRemoveItem = (index: number) => {
-    setCart((prev) => prev.filter((_, i) => i !== index));
-  };
+  const isBootstrapOwner = Boolean(
+    user?.email && user.email.toLowerCase() === BOOTSTRAP_OWNER_EMAIL && user.emailVerified,
+  );
 
   const handleSignIn = async () => {
     try {
-      await signInWithGooglePopup();
-      showToast('Signed in successfully');
+      await signInWithPopup(auth, googleProvider);
+      showToast('Signed in to Glittarz Marketplace.');
     } catch (err) {
-      console.error('Sign-in cancelled or failed:', err);
+      showToast(err instanceof Error ? err.message : 'Sign-in cancelled.');
     }
   };
 
   const handleSignOut = async () => {
-    await signOutAccount();
-    showToast('Signed out');
+    await signOut(auth);
+    showToast('Signed out.');
   };
 
-  const handleOrderCreated = (order: Order) => {
-    if (order.isLocalGuest) {
-      setGuestOrders((prev) => [order, ...prev]);
-    } else {
-      setCloudOrders((prev) => [order, ...prev]);
+  const updateUrlParams = (next: { product?: string; vendor?: string }) => {
+    const url = new URL(window.location.href);
+    url.searchParams.delete('product');
+    url.searchParams.delete('vendor');
+    if (next.product) url.searchParams.set('product', next.product);
+    if (next.vendor) url.searchParams.set('vendor', next.vendor);
+    if (activeReferralCode) url.searchParams.set('ref', activeReferralCode);
+    window.history.replaceState({}, '', url.toString());
+  };
+
+  const handleNavigate = (nextView: ViewRoute) => {
+    setView(nextView);
+    if (nextView !== 'product') {
+      setSelectedProductSlug('');
     }
+    if (nextView !== 'vendors') {
+      setSelectedVendorSlug('');
+    }
+    updateUrlParams({});
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const cartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
-  const activeProduct = products.find((p) => p.slug === activeProductSlug);
-  const activeVendor = vendors.find((v) => v.slug === activeVendorSlug);
+  const handleSelectProduct = (slug: string) => {
+    setSelectedProductSlug(slug);
+    setView('product');
+    updateUrlParams({ product: slug });
+    const found = products.find((p) => p.slug === slug);
+    if (found) {
+      setRecentlyViewedIds((prev) => {
+        const next = [found.id, ...prev.filter((id) => id !== found.id)].slice(0, 8);
+        try {
+          localStorage.setItem(RECENT_STORAGE_KEY, JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+        return next;
+      });
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
-  const relatedProducts = activeProduct
-    ? products.filter(
-        (p) =>
-          p.id !== activeProduct.id &&
-          p.status === 'published' &&
-          (p.categoryId === activeProduct.categoryId || p.vendorId === activeProduct.vendorId),
-      )
-    : [];
+  const handleSelectVendor = (slug: string) => {
+    setSelectedVendorSlug(slug);
+    setView('vendors');
+    updateUrlParams({ vendor: slug });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
-  return (
-    <div className="min-h-screen flex flex-col bg-[#FAF9F6] text-[#111113]">
-      <Header
-        currentView={view}
-        cartCount={cartCount}
-        onNavigate={navigate}
-        onOpenCart={() => setCartOpen(true)}
-      />
+  const handleToggleWishlist = (productId: string) => {
+    setWishlistIds((prev) => {
+      const exists = prev.includes(productId);
+      const next = exists ? prev.filter((id) => id !== productId) : [productId, ...prev];
+      try {
+        localStorage.setItem(WISHLIST_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      if (user) {
+        void saveUserWishlist(user.uid, next);
+      }
+      showToast(exists ? 'Removed from wishlist.' : 'Saved to wishlist.');
+      return next;
+    });
+  };
 
-      <main className="flex-1">
-        {view === 'home' && (
-          <HomeView
-            products={products}
-            categories={categories}
-            vendors={vendors}
-            deliveryZones={deliveryZones}
-            promotions={promotions}
-            onOpenProduct={openProduct}
-            onQuickAdd={(p) => addToCart(p, 1)}
-            onSelectCategory={selectCategory}
-            onOpenShop={openShop}
-            onOpenVendor={openVendor}
-            onOpenVendorsDirectory={() => navigate('vendors')}
-            onOpenAdmin={() => navigate('admin')}
-          />
-        )}
+  const handleAddToCart = (
+    product: Product,
+    variant: ProductVariant | null,
+    quantity = 1,
+  ) => {
+    const activeVar =
+      variant || product.variants.find((v) => v.available && v.stock > 0) || null;
+    const availStock = getEffectiveProductStock(product, activeVar?.id);
+    if (availStock <= 0) {
+      showToast('This product is currently out of stock.');
+      return;
+    }
 
-        {(view === 'shop' || (view === 'product' && !activeProduct)) && (
-          <ShopView
-            products={products}
-            categories={categories}
-            vendors={vendors}
-            selectedCategoryId={selectedCategoryId}
-            initialSearch={shopSearch}
-            onSelectCategory={setSelectedCategoryId}
-            onOpenProduct={openProduct}
-            onQuickAdd={(p) => addToCart(p, 1)}
-          />
-        )}
+    const unitPrice = getEffectiveProductPrice(product, activeVar?.id);
+    const key = `${product.id}::${activeVar?.id || 'base'}`;
 
-        {view === 'product' && activeProduct && (
-          <ProductDetailView
-            product={activeProduct}
-            category={categories.find((c) => c.id === activeProduct.categoryId)}
-            vendor={vendors.find((v) => v.id === activeProduct.vendorId)}
-            relatedProducts={relatedProducts}
-            deliveryZones={deliveryZones}
-            onBack={() => navigate('shop')}
-            onAddToCart={(p, qty, vars) => {
-              addToCart(p, qty, vars);
-              setCartOpen(true);
-            }}
-            onOpenProduct={openProduct}
-            onOpenVendor={openVendor}
-          />
-        )}
+    setCartItems((prev) => {
+      const existing = prev.find((i) => i.key === key);
+      if (existing) {
+        const nextQty = Math.min(availStock, existing.quantity + quantity);
+        if (nextQty === existing.quantity) {
+          showToast(`Maximum available stock (${availStock}) already in your bag.`);
+          return prev;
+        }
+        return prev.map((i) =>
+          i.key === key ? { ...i, quantity: nextQty, stock: availStock, price: unitPrice } : i,
+        );
+      }
+      const newItem: CartItem = {
+        key,
+        productId: product.id,
+        slug: product.slug,
+        name: product.name,
+        sku: activeVar?.sku || product.sku,
+        categoryId: product.categoryId,
+        vendorId: product.vendorId,
+        vendorName: product.vendorName,
+        vendorOwnerUid: product.vendorOwnerUid,
+        price: unitPrice,
+        image: activeVar?.image || product.images[0] || '',
+        quantity: Math.min(availStock, Math.max(1, quantity)),
+        stock: availStock,
+        variantId: activeVar?.id || '',
+        variantLabel: activeVar?.label || '',
+      };
+      return [...prev, newItem];
+    });
 
-        {(view === 'vendors' || (view === 'vendor-detail' && !activeVendor)) && (
-          <VendorDirectoryView
-            vendors={vendors}
-            products={products}
-            onOpenVendor={openVendor}
-          />
-        )}
+    showToast(`Added "${product.name}" to your bag.`);
+    setCartOpen(true);
+  };
 
-        {view === 'vendor-detail' && activeVendor && (
-          <VendorStorefrontView
-            vendor={activeVendor}
-            products={products}
-            categories={categories}
-            onBack={() => navigate('vendors')}
-            onOpenProduct={openProduct}
-            onQuickAdd={(p) => addToCart(p, 1)}
-          />
-        )}
+  const handleUpdateCartQty = (key: string, nextQty: number) => {
+    if (nextQty <= 0) {
+      setCartItems((prev) => prev.filter((i) => i.key !== key));
+      return;
+    }
+    setCartItems((prev) =>
+      prev.map((item) => {
+        if (item.key !== key) return item;
+        const liveProd = products.find((p) => p.id === item.productId);
+        const maxStock = liveProd
+          ? getEffectiveProductStock(liveProd, item.variantId)
+          : item.stock;
+        return { ...item, quantity: Math.min(maxStock, nextQty), stock: maxStock };
+      }),
+    );
+  };
 
-        {view === 'orders' && (
-          <OrdersAccountView
-            user={user}
-            profile={profile}
-            savedAddresses={savedAddresses}
-            cloudOrders={cloudOrders}
-            guestOrders={guestOrders}
-            deliveryZones={deliveryZones}
-            initialTrackNumber={trackOrderNumber}
-            onSignIn={handleSignIn}
-            onSignOut={handleSignOut}
-            onRefreshAccount={() => refreshAccount(user)}
-          />
-        )}
+  const handleChangeCartVariant = (oldKey: string, product: Product, nextVariant: ProductVariant) => {
+    const newKey = `${product.id}::${nextVariant.id}`;
+    const newPrice = getEffectiveProductPrice(product, nextVariant.id);
+    const newStock = getEffectiveProductStock(product, nextVariant.id);
 
-        {view === 'help' && <HelpView deliveryZones={deliveryZones} />}
+    setCartItems((prev) => {
+      const target = prev.find((i) => i.key === oldKey);
+      if (!target) return prev;
+      const existingNew = prev.find((i) => i.key === newKey);
+      if (existingNew && newKey !== oldKey) {
+        const mergedQty = Math.min(newStock, existingNew.quantity + target.quantity);
+        return prev
+          .filter((i) => i.key !== oldKey)
+          .map((i) =>
+            i.key === newKey ? { ...i, quantity: mergedQty, stock: newStock, price: newPrice } : i,
+          );
+      }
+      return prev.map((i) =>
+        i.key === oldKey
+          ? {
+              ...i,
+              key: newKey,
+              variantId: nextVariant.id,
+              variantLabel: nextVariant.label,
+              sku: nextVariant.sku || product.sku,
+              price: newPrice,
+              stock: newStock,
+              quantity: Math.min(newStock, i.quantity),
+              image: nextVariant.image || i.image,
+            }
+          : i,
+      );
+    });
+  };
 
-        {view === 'admin' && (
-          <AdminDashboardView
-            user={user}
-            staffRole={staffRole}
-            fromFirestore={fromFirestore}
-            products={products}
-            categories={categories}
-            vendors={vendors}
-            deliveryZones={deliveryZones}
-            promotions={promotions}
-            guestOrders={guestOrders}
-            onSignIn={handleSignIn}
-            onReloadCatalog={() => reloadCatalog(true)}
-          />
-        )}
-      </main>
-
-      <Footer onNavigate={navigate} onSelectCategory={selectCategory} />
-
-      <CartCheckoutDrawer
-        open={cartOpen}
-        items={cart}
-        deliveryZones={deliveryZones}
-        promotions={promotions}
-        user={user}
-        profile={profile}
-        savedAddresses={savedAddresses}
-        onClose={() => setCartOpen(false)}
-        onUpdateQty={handleUpdateQty}
-        onRemoveItem={handleRemoveItem}
-        onClearCart={() => setCart([])}
-        onSignIn={handleSignIn}
-        onOrderCreated={handleOrderCreated}
-        onTrackOrder={(orderNum) => {
-          setTrackOrderNumber(orderNum);
-          navigate('orders');
-        }}
-      />
-
-      {toast && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="fixed bottom-5 right-5 z-50 bg-[#000000] text-white border border-[#F2B529]/50 px-4 py-3 text-xs font-medium shadow-lg flex items-center gap-3"
-        >
-          <span>{toast}</span>
-          <button
-            type="button"
-            onClick={() => setCartOpen(true)}
-            className="text-[#F2B529] font-semibold hover:underline cursor-pointer"
-          >
-            View Bag
-          </button>
-        </div>
-      )}
-    </div>
+  const activeProduct = useMemo(
+    () => products.find((p) => p.slug === selectedProductSlug) || null,
+    [products, selectedProductSlug],
   );
-}
 
-export default function App() {
+  const cartCount = useMemo(
+    () => cartItems.reduce((sum, i) => sum + i.quantity, 0),
+    [cartItems],
+  );
+
+  const unreadNotifications = useMemo(
+    () => notifications.filter((n) => !n.read).length,
+    [notifications],
+  );
+
   return (
     <ErrorBoundary>
-      <MarketplaceShell />
+      <div className="min-h-screen flex flex-col bg-[#FAF9F6] text-[#111113]">
+        <Header
+          currentView={view}
+          cartCount={cartCount}
+          unreadNotifications={unreadNotifications}
+          onNavigate={handleNavigate}
+          onOpenCart={() => setCartOpen(true)}
+        />
+
+        {toast && (
+          <div
+            role="status"
+            className="fixed bottom-5 right-5 z-50 bg-[#000000] text-[#F2B529] border border-[#F2B529]/40 px-4 py-3 text-xs font-semibold shadow-xl"
+          >
+            {toast}
+          </div>
+        )}
+
+        <main className="flex-1">
+          {view === 'home' && (
+            <HomeView
+              categories={categories}
+              products={products}
+              vendors={vendors}
+              promotions={promotions}
+              deliveryZones={deliveryZones}
+              wishlistIds={wishlistIds}
+              onNavigate={handleNavigate}
+              onSearchCatalog={(q) => {
+                setShopInitialSearch(q);
+                setShopInitialCategoryId('');
+                setView('shop');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              onSelectCategory={(catId) => {
+                setShopInitialCategoryId(catId);
+                setShopInitialSearch('');
+                setView('shop');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              onSelectProduct={handleSelectProduct}
+              onSelectVendor={handleSelectVendor}
+              onQuickAddToCart={(prod) => handleAddToCart(prod, null, 1)}
+              onToggleWishlist={handleToggleWishlist}
+            />
+          )}
+
+          {view === 'shop' && (
+            <ShopView
+              key={`${shopInitialCategoryId}-${shopInitialSearch}`}
+              categories={categories}
+              products={products}
+              recentlyViewedIds={recentlyViewedIds}
+              wishlistIds={wishlistIds}
+              initialSearch={shopInitialSearch}
+              initialCategoryId={shopInitialCategoryId}
+              onClearInitialFilters={() => {
+                setShopInitialCategoryId('');
+                setShopInitialSearch('');
+              }}
+              onSelectProduct={handleSelectProduct}
+              onQuickAddToCart={(prod) => handleAddToCart(prod, null, 1)}
+              onToggleWishlist={handleToggleWishlist}
+              onNavigate={handleNavigate}
+            />
+          )}
+
+          {view === 'product' && activeProduct && (
+            <ProductDetailView
+              product={activeProduct}
+              category={categories.find((c) => c.id === activeProduct.categoryId)}
+              vendor={vendors.find((v) => v.id === activeProduct.vendorId)}
+              relatedProducts={products.filter(
+                (p) =>
+                  p.id !== activeProduct.id &&
+                  p.status === 'Approved' &&
+                  p.categoryId === activeProduct.categoryId,
+              )}
+              deliveryZones={deliveryZones}
+              settings={settings}
+              user={user}
+              myResellerProfile={myResellerProfile}
+              wishlistIds={wishlistIds}
+              onBackToShop={() => handleNavigate('shop')}
+              onSelectProduct={handleSelectProduct}
+              onSelectVendor={handleSelectVendor}
+              onAddToCart={handleAddToCart}
+              onToggleWishlist={handleToggleWishlist}
+              onSignIn={handleSignIn}
+            />
+          )}
+
+          {view === 'product' && !activeProduct && (
+            <div className="max-w-xl mx-auto px-4 py-20 text-center space-y-4">
+              <h1 className="font-display text-3xl font-bold uppercase">Product Not Available</h1>
+              <p className="text-sm text-[#52525B]">
+                This listing may still be in Draft review or has been archived by Glittarz.
+              </p>
+              <button
+                type="button"
+                onClick={() => handleNavigate('shop')}
+                className="px-5 py-2.5 bg-[#111113] text-white text-xs font-semibold uppercase cursor-pointer"
+              >
+                Browse Approved Catalogue
+              </button>
+            </div>
+          )}
+
+          {view === 'vendors' && (
+            <VendorView
+              vendors={vendors}
+              products={products}
+              categories={categories}
+              selectedVendorSlug={selectedVendorSlug}
+              user={user}
+              onSelectVendorSlug={(slug) => {
+                setSelectedVendorSlug(slug);
+                updateUrlParams(slug ? { vendor: slug } : {});
+              }}
+              onSelectProduct={handleSelectProduct}
+              onQuickAddToCart={(prod) => handleAddToCart(prod, null, 1)}
+              onSignIn={handleSignIn}
+              onCatalogMutated={loadStorefront}
+            />
+          )}
+
+          {view === 'resellers' && (
+            <ResellerView
+              user={user}
+              myResellerProfile={myResellerProfile}
+              products={products}
+              settings={settings}
+              onSignIn={handleSignIn}
+              onResellerUpdated={() => {
+                if (user) void loadAccountData(user);
+              }}
+            />
+          )}
+
+          {view === 'orders' && (
+            <OrdersAccountView
+              user={user}
+              profile={profile}
+              orders={customerOrders}
+              guestOrders={guestOrders}
+              savedAddresses={savedAddresses}
+              notifications={notifications}
+              wishlistIds={wishlistIds}
+              products={products}
+              deliveryZones={deliveryZones}
+              settings={settings}
+              onSignIn={handleSignIn}
+              onSignOut={handleSignOut}
+              onRefreshAccount={() => {
+                if (user) void loadAccountData(user);
+              }}
+              onSelectProduct={handleSelectProduct}
+              onQuickAddToCart={(prod) => handleAddToCart(prod, null, 1)}
+              onToggleWishlist={handleToggleWishlist}
+            />
+          )}
+
+          {view === 'help' && <HelpView deliveryZones={deliveryZones} settings={settings} />}
+
+          {view === 'admin' && (
+            <AdminDashboardView
+              user={user}
+              staffRole={staffRole}
+              isBootstrapOwner={isBootstrapOwner}
+              onSignIn={handleSignIn}
+              onCatalogMutated={loadStorefront}
+            />
+          )}
+        </main>
+
+        <Footer
+          categories={categories}
+          settings={settings}
+          onNavigate={handleNavigate}
+          onSelectCategory={(catId) => {
+            setShopInitialCategoryId(catId);
+            setShopInitialSearch('');
+            setView('shop');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+        />
+
+        <CartCheckoutDrawer
+          open={cartOpen}
+          items={cartItems}
+          products={products}
+          deliveryZones={deliveryZones}
+          promotions={promotions}
+          settings={settings}
+          activeReferralCode={activeReferralCode}
+          user={user}
+          profile={profile}
+          savedAddresses={savedAddresses}
+          onClose={() => setCartOpen(false)}
+          onUpdateQty={handleUpdateCartQty}
+          onChangeItemVariant={handleChangeCartVariant}
+          onRemoveItem={(key) => setCartItems((prev) => prev.filter((i) => i.key !== key))}
+          onClearCart={() => setCartItems([])}
+          onOrderCompleted={(ord) => {
+            if (!user) {
+              setGuestOrders((prev) => {
+                const next = [ord, ...prev].slice(0, 20);
+                try {
+                  localStorage.setItem(GUEST_ORDERS_KEY, JSON.stringify(next));
+                } catch {
+                  // ignore
+                }
+                return next;
+              });
+            } else {
+              void loadAccountData(user);
+            }
+            void loadStorefront();
+          }}
+          onSignIn={handleSignIn}
+        />
+      </div>
     </ErrorBoundary>
   );
 }

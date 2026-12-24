@@ -1,24 +1,35 @@
-# Glittarz — The Marketplace Security Specification
+# Glittarz Marketplace Security Specification
 
-## 1. Data Invariants
-1. **Default Deny**: Every unmatched path in `/databases/{database}/documents` is denied by default.
-2. **RBAC Authority**: Staff roles (`owner`, `manager`, `order_officer`, `content_officer`) are verified solely via Firestore `/staff/{uid}` documents or the verified bootstrapped owner email (`okafordesmond07@gmail.com` with `email_verified == true`). Client-supplied role fields on `/users/{uid}` are rejected.
-3. **PII Isolation**: `/users/{userId}`, `/users/{userId}/addresses/{addressId}`, and `/orders/{orderId}` contain PII (email, phone, delivery address). Non-owners and non-staff cannot `get` or `list` them. Public tracking uses `/orderTracking/{orderNumber}` with zero PII and single-document `get` only (`allow list: if false`).
-4. **Master Gate & Relational Integrity**: `/users/{userId}/addresses/{addressId}` verifies parent `/users/{userId}` existence via `exists()` and `userId == request.auth.uid`. Orders verify referenced `deliveryZoneId` exists in `/deliveryZones`.
-5. **Atomicity Guarantee**: Order creation requires synchronous creation of the corresponding `/orderTracking/{orderNumber}` document using `existsAfter()`.
-6. **Terminal State Locking**: Once an order reaches `Delivered`, `Cancelled`, or `Refunded`, customers cannot modify it; only `owner` or `manager` staff can record audit corrections/refunds.
-7. **Temporal & Structural Integrity**: All `createdAt` / `updatedAt` timestamps must equal `request.time`. All string fields enforce explicit `.size()` bounds; all arrays enforce `.size() <= MAX` and first-element type validation; all document IDs match `^[a-zA-Z0-9_-]+$`.
+## 1. Authentication & Role-Based Access Control (7 Roles)
+- **Verified Identity**: All authenticated Firestore writes require `request.auth != null && request.auth.token.email_verified == true`.
+- **Roles (`/staff/{uid}`)**:
+  - `super_admin` (bootstrapped for `okafordesmond07@gmail.com`)
+  - `manager`
+  - `product_manager`
+  - `order_officer`
+  - `vendor`
+  - `reseller`
+  - `customer`
+- **Default Deny**: Root wildcard `match /{document=**} { allow read, write: if false; }` prevents unauthorized fallback access.
 
-## 2. The "Dirty Dozen" Adversarial Payloads
-1. **Shadow Field Injection on User Profile**: `{ uid, displayName, email, phone, isAdmin: true, createdAt, updatedAt }` -> MUST FAIL (`hasOnly` rejects `isAdmin`).
-2. **Unverified Admin Email Spoof**: Request with `email: 'okafordesmond07@gmail.com'` and `email_verified: false` -> MUST FAIL (`email_verified == true` required).
-3. **Cross-User PII Read**: User B attempts `get` on `/users/userA` or `/orders/orderBelongingToA` -> MUST FAIL.
-4. **Blanket Order Scraping**: Authenticated shopper attempts unfiltered `list` on `/orders` -> MUST FAIL (`resource.data.customerUid == request.auth.uid` enforced).
-5. **Tracking Collection Enumeration**: Unauthenticated or shopper attempts `list` on `/orderTracking` -> MUST FAIL (`allow list: if false`).
-6. **ID Poisoning**: Creating `/products/` with a 1500-char or invalid symbol ID (`../evil$id`) -> MUST FAIL (`isValidId`).
-7. **Identity Spoofing on Order Create**: User A submits `customerUid: 'userB'` -> MUST FAIL (`incoming().customerUid == request.auth.uid`).
-8. **Orphaned Order Without Tracking Doc**: Creating `/orders/{id}` without atomic batch write to `/orderTracking/{orderNumber}` -> MUST FAIL (`existsAfter`).
-9. **Terminal State Bypass**: Customer tries to cancel an order already in `Delivered` status -> MUST FAIL.
-10. **Value Poisoning on Update**: Content Officer updates `price` to a string `"free"` or negative `-500` -> MUST FAIL (`isValidProduct`).
-11. **Client Timestamp Forgery**: Creating a product or order with a backdated `createdAt` (`!= request.time`) -> MUST FAIL.
-12. **Privilege Escalation by Order Officer**: `order_officer` attempts to write to `/staff/{uid}` or delete `/products/{id}` -> MUST FAIL (role separation).
+## 2. Vendor & Product Approval Invariants
+- Vendors registering via the Vendor Portal create `/vendors/{vendorId}` strictly in `status: 'pending'`, `active: false`, `verified: false`. Only `super_admin` or `manager` can activate or verify vendors.
+- Vendors creating or editing products in `/products/{productId}` are strictly restricted to `status in ['Draft', 'Pending Approval']` and cannot self-approve, set `featured`/`trending`, or modify Glittarz public selling prices (`price`, `compareAtPrice`, `markupPercent`, `resellerCommissionPercent`).
+- Public shoppers can only read `/products/{productId}` where `status == 'Approved'`.
+
+## 3. Server-Side Checkout & Payment Verification
+- Express `server.ts` exposes `POST /api/checkout/calculate`, which fetches authoritative product prices, variant adjustments, delivery zone fees, and active promotions directly from Firestore REST API (never trusting client-submitted totals).
+- `POST /api/payments/paystack/initialize` and `POST /api/payments/paystack/verify` keep `PAYSTACK_SECRET_KEY` strictly server-side in `process.env`.
+- `POST /api/webhooks/paystack` verifies `x-paystack-signature` over raw request bytes using HMAC-SHA512 and `crypto.timingSafeEqual`.
+
+## 4. Transactional Inventory Integrity
+- Stock deductions on `/products/{productId}` run inside Firestore `runTransaction` and are enforced in `firestore.rules` (`incoming().stock >= 0 && incoming().stock <= existing().stock`). Inventory can never go negative.
+
+## 5. Reseller Anti-Fraud & Commission Integrity
+- Commission documents in `/commissions/{commissionId}` must satisfy `commissionId == orderId` (preventing duplicate commissions per order) and `resellerOwnerUid != customerUid` (preventing self-referral abuse).
+- Commission approvals and payout disbursements are restricted to `super_admin` and `manager`.
+
+## 6. PII Isolation & Immutable Audit Logs
+- `/orders/{orderId}` is isolated to `customerUid`, `vendorOwnerUids` (vendors supplying items in that order), and `order_officer`/`manager`/`super_admin`.
+- `/orderTracking/{orderNumber}` exposes strictly PII-free fulfilment progress via single-document `get` only (`allow list: if false`).
+- `/auditLogs/{logId}` is append-only (`allow update, delete: if false`) and readable only by `super_admin`/`manager`.

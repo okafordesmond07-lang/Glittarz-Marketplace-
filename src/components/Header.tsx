@@ -1,35 +1,42 @@
 import { Menu, ShoppingBag, X } from 'lucide-react';
 import { useState } from 'react';
 import { BRAND_LOGO_PATH } from '../data/launchCatalog';
-import { AppView } from '../types';
+import { ViewRoute } from '../types';
 
 interface HeaderProps {
-  currentView: AppView;
+  currentView: ViewRoute;
   cartCount: number;
-  onNavigate: (view: AppView) => void;
+  unreadNotifications: number;
+  onNavigate: (view: ViewRoute) => void;
   onOpenCart: () => void;
 }
 
-const NAV_ITEMS: { label: string; view: AppView }[] = [
+const NAV_ITEMS: { label: string; view: ViewRoute }[] = [
   { label: 'Shop', view: 'shop' },
   { label: 'Vendors', view: 'vendors' },
+  { label: 'Resellers', view: 'resellers' },
   { label: 'Orders', view: 'orders' },
-  { label: 'Help', view: 'help' },
   { label: 'Admin', view: 'admin' },
 ];
 
-export function Header({ currentView, cartCount, onNavigate, onOpenCart }: HeaderProps) {
+export function Header({
+  currentView,
+  cartCount,
+  unreadNotifications,
+  onNavigate,
+  onOpenCart,
+}: HeaderProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
 
-  const handleNav = (view: AppView) => {
+  const handleNav = (view: ViewRoute) => {
     onNavigate(view);
     setMobileOpen(false);
   };
 
   return (
     <header className="sticky top-0 z-40 bg-[#000000] text-white border-b border-white/10">
-      <div className="max-w-[1240px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
-        {/* Zone 1: Seamless Brand Mark */}
+      <div className="max-w-[1240px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-6">
+        {/* Zone 1: Seamless Glittarz Brand Mark */}
         <button
           type="button"
           onClick={() => handleNav('home')}
@@ -49,20 +56,24 @@ export function Header({ currentView, cartCount, onNavigate, onOpenCart }: Heade
           {NAV_ITEMS.map((item) => {
             const active =
               currentView === item.view ||
-              (item.view === 'vendors' && currentView === 'vendor-detail') ||
               (item.view === 'shop' && currentView === 'product');
             return (
               <button
                 key={item.view}
                 type="button"
                 onClick={() => handleNav(item.view)}
-                className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors cursor-pointer ${
+                className={`relative whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors cursor-pointer ${
                   active
                     ? 'text-[#F2B529] border-[#F2B529]'
                     : 'text-white/80 border-transparent hover:text-white hover:border-white/35'
                 }`}
               >
                 {item.label}
+                {item.view === 'orders' && unreadNotifications > 0 && (
+                  <span className="ml-1.5 font-mono text-[11px] text-[#F2B529]">
+                    ({unreadNotifications})
+                  </span>
+                )}
               </button>
             );
           })}
@@ -116,8 +127,20 @@ export function Header({ currentView, cartCount, onNavigate, onOpenCart }: Heade
                 }`}
               >
                 {item.label}
+                {item.view === 'orders' && unreadNotifications > 0
+                  ? ` (${unreadNotifications})`
+                  : ''}
               </button>
             ))}
+            <button
+              type="button"
+              onClick={() => handleNav('help')}
+              className={`text-left py-3 text-sm font-medium min-h-[44px] ${
+                currentView === 'help' ? 'text-[#F2B529]' : 'text-white/85'
+              }`}
+            >
+              Help &amp; Policies
+            </button>
           </div>
         </div>
       )}

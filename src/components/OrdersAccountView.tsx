@@ -1,20 +1,22 @@
 import { User } from 'firebase/auth';
 import {
-  LogOut,
+  Bell,
+  Check,
+  Heart,
   MapPin,
-  MessageCircle,
   Package,
-  Plus,
   Search,
+  ShoppingBag,
   Trash2,
   User as UserIcon,
 } from 'lucide-react';
-import { FormEvent, useEffect, useState } from 'react';
+import { FormEvent, useMemo, useState } from 'react';
 import {
-  cancelOwnPendingOrder,
-  deleteCustomerAddress,
-  lookupPublicOrderTracking,
-  saveCustomerAddress,
+  customerOrderAction,
+  deleteUserAddress,
+  lookupOrderTracking,
+  markNotificationRead,
+  saveUserAddress,
   updateUserProfile,
 } from '../services/marketplaceService';
 import {
@@ -22,447 +24,440 @@ import {
   DeliveryZone,
   formatNaira,
   formatTimestamp,
+  getEffectiveProductPrice,
+  getEffectiveProductStock,
+  MarketplaceSettings,
+  NotificationItem,
+  ORDER_STATUS_SEQUENCE,
   Order,
-  OrderStatus,
   OrderTracking,
+  Product,
   SavedAddress,
   UserProfile,
 } from '../types';
+import { ProductVisual } from './ProductVisual';
 
 interface OrdersAccountViewProps {
   user: User | null;
   profile: UserProfile | null;
-  savedAddresses: SavedAddress[];
-  cloudOrders: Order[];
+  orders: Order[];
   guestOrders: Order[];
+  savedAddresses: SavedAddress[];
+  notifications: NotificationItem[];
+  wishlistIds: string[];
+  products: Product[];
   deliveryZones: DeliveryZone[];
-  initialTrackNumber: string;
-  onSignIn: () => Promise<void>;
-  onSignOut: () => Promise<void>;
-  onRefreshAccount: () => Promise<void>;
+  settings: MarketplaceSettings;
+  onSignIn: () => void;
+  onSignOut: () => void;
+  onRefreshAccount: () => void;
+  onSelectProduct: (slug: string) => void;
+  onQuickAddToCart: (product: Product) => void;
+  onToggleWishlist: (productId: string) => void;
 }
 
-const PROGRESS_STEPS: OrderStatus[] = [
-  'Pending',
-  'Confirmed',
-  'Processing',
-  'In Transit',
-  'Delivered',
-];
+type AccountTab = 'orders' | 'wishlist' | 'notifications' | 'addresses' | 'profile';
 
 export function OrdersAccountView({
   user,
   profile,
-  savedAddresses,
-  cloudOrders,
+  orders,
   guestOrders,
+  savedAddresses,
+  notifications,
+  wishlistIds,
+  products,
   deliveryZones,
-  initialTrackNumber,
+  settings,
   onSignIn,
   onSignOut,
   onRefreshAccount,
+  onSelectProduct,
+  onQuickAddToCart,
+  onToggleWishlist,
 }: OrdersAccountViewProps) {
-  const [activeTab, setActiveTab] = useState<'track' | 'orders' | 'addresses' | 'profile'>('track');
-  const [trackInput, setTrackInput] = useState(initialTrackNumber);
-  const [trackedResult, setTrackedResult] = useState<OrderTracking | null>(null);
+  const [activeTab, setActiveTab] = useState<AccountTab>('orders');
+  const [trackCode, setTrackCode] = useState('');
+  const [trackResult, setTrackResult] = useState<OrderTracking | null>(null);
   const [trackError, setTrackError] = useState('');
-  const [trackLoading, setTrackLoading] = useState(false);
+  const [searchingTrack, setSearchingTrack] = useState(false);
 
   // Profile state
-  const [profileName, setProfileName] = useState(profile?.displayName || '');
-  const [profilePhone, setProfilePhone] = useState(profile?.phone || '');
+  const [displayName, setDisplayName] = useState(profile?.displayName || user?.displayName || '');
+  const [phone, setPhone] = useState(profile?.phone || '');
   const [profileSavedMsg, setProfileSavedMsg] = useState('');
 
   // New Address state
   const [addrLabel, setAddrLabel] = useState('Home');
   const [addrRecipient, setAddrRecipient] = useState(profile?.displayName || '');
   const [addrPhone, setAddrPhone] = useState(profile?.phone || '');
-  const [addrZoneId, setAddrZoneId] = useState(deliveryZones[0]?.id || 'zone-lagos-mainland');
+  const [addrZoneId, setAddrZoneId] = useState(deliveryZones[0]?.id || '');
   const [addrStreet, setAddrStreet] = useState('');
-  const [addrCity, setAddrCity] = useState('Lagos');
+  const [addrCity, setAddrCity] = useState('');
   const [addrLandmark, setAddrLandmark] = useState('');
   const [addrMsg, setAddrMsg] = useState('');
 
-  const [busyOrderId, setBusyOrderId] = useState('');
+  const [actionBusyId, setActionBusyId] = useState('');
 
-  useEffect(() => {
-    setProfileName(profile?.displayName || user?.displayName || '');
-    setProfilePhone(profile?.phone || '');
-    setAddrRecipient((prev) => prev || profile?.displayName || user?.displayName || '');
-    setAddrPhone((prev) => prev || profile?.phone || '');
-  }, [profile, user]);
+  const allVisibleOrders = useMemo(() => {
+    const combined = [...orders, ...guestOrders];
+    const seen = new Set<string>();
+    return combined.filter((o) => {
+      if (seen.has(o.orderNumber)) return false;
+      seen.add(o.orderNumber);
+      return true;
+    });
+  }, [orders, guestOrders]);
 
-  useEffect(() => {
-    if (initialTrackNumber) {
-      setTrackInput(initialTrackNumber);
-      void runTrackingLookup(initialTrackNumber);
-    }
-  }, [initialTrackNumber]);
+  const wishlistProducts = useMemo(
+    () => products.filter((p) => wishlistIds.includes(p.id) && p.status === 'Approved'),
+    [products, wishlistIds],
+  );
 
-  const runTrackingLookup = async (rawCode: string) => {
-    const code = rawCode.trim().toUpperCase();
+  const handleTrackLookup = async (e: FormEvent) => {
+    e.preventDefault();
     setTrackError('');
-    setTrackedResult(null);
-    if (!code) return;
-
-    setTrackLoading(true);
+    setTrackResult(null);
+    const clean = trackCode.trim().toUpperCase();
+    if (!clean) return;
+    setSearchingTrack(true);
     try {
-      // Check local guest orders first
-      const localMatch = [...guestOrders, ...cloudOrders].find(
-        (o) => o.orderNumber.toUpperCase() === code,
-      );
-      if (localMatch) {
-        const zone = deliveryZones.find((z) => z.id === localMatch.deliveryZoneId);
-        setTrackedResult({
+      const localMatch = allVisibleOrders.find((o) => o.orderNumber.toUpperCase() === clean);
+      const cloud = await lookupOrderTracking(clean);
+      if (cloud) {
+        setTrackResult(cloud);
+      } else if (localMatch) {
+        setTrackResult({
           orderNumber: localMatch.orderNumber,
           orderId: localMatch.id,
           customerUid: localMatch.customerUid,
           status: localMatch.status,
           paymentStatus: localMatch.paymentStatus,
           deliveryZoneName: localMatch.deliveryZoneName,
-          deliveryEta: zone?.eta || '1-3 business days',
+          deliveryEta: 'Standard zone ETA',
           itemCount: localMatch.items.reduce((s, i) => s + i.quantity, 0),
           total: localMatch.total,
           createdAt: localMatch.createdAt,
-          updatedAt: localMatch.updatedAt,
         });
-        setTrackLoading(false);
-        return;
-      }
-
-      const cloudTrack = await lookupPublicOrderTracking(code);
-      if (cloudTrack) {
-        setTrackedResult(cloudTrack);
       } else {
-        setTrackError('Order number not found. Check the format (e.g. GLM-2026-AB12CD).');
+        setTrackError('Order number not found. Check format (e.g. GLM-2026-XXXXXX).');
       }
-    } catch {
-      setTrackError('Could not retrieve tracking status right now. Please try again.');
     } finally {
-      setTrackLoading(false);
+      setSearchingTrack(false);
     }
   };
 
-  const handleTrackSubmit = (e: FormEvent) => {
-    e.preventDefault();
-    void runTrackingLookup(trackInput);
-  };
-
-  const handleSaveProfile = async (e: FormEvent) => {
+  const handleProfileSave = async (e: FormEvent) => {
     e.preventDefault();
     if (!user) return;
-    setProfileSavedMsg('');
-    await updateUserProfile(user.uid, profileName, profilePhone);
-    await onRefreshAccount();
+    await updateUserProfile(user.uid, displayName, phone);
     setProfileSavedMsg('Profile updated.');
+    onRefreshAccount();
+    setTimeout(() => setProfileSavedMsg(''), 2500);
   };
 
   const handleAddAddress = async (e: FormEvent) => {
     e.preventDefault();
     if (!user) return;
-    setAddrMsg('');
-    const id = `addr-${Date.now().toString(36)}`;
-    await saveCustomerAddress(user.uid, {
-      id,
-      label: addrLabel,
-      recipientName: addrRecipient,
-      phone: addrPhone,
-      zoneId: addrZoneId,
-      street: addrStreet,
-      city: addrCity,
-      landmark: addrLandmark,
-      isDefault: savedAddresses.length === 0,
-    });
+    if (addrStreet.trim().length < 4 || addrCity.trim().length < 2) {
+      setAddrMsg('Enter both city and street address.');
+      return;
+    }
+    const id = `addr_${Date.now()}`;
+    await saveUserAddress(
+      user.uid,
+      {
+        id,
+        label: addrLabel.trim() || 'Home',
+        recipientName: addrRecipient.trim() || profile?.displayName || 'Customer',
+        phone: addrPhone.trim() || profile?.phone || '08000000000',
+        zoneId: addrZoneId || deliveryZones[0]?.id || 'zone-lagos-island',
+        street: addrStreet.trim(),
+        city: addrCity.trim(),
+        landmark: addrLandmark.trim(),
+        isDefault: savedAddresses.length === 0,
+      },
+      true,
+    );
     setAddrStreet('');
+    setAddrCity('');
     setAddrLandmark('');
-    setAddrMsg('Address saved to your account.');
-    await onRefreshAccount();
+    setAddrMsg('Address saved.');
+    onRefreshAccount();
   };
 
-  const handleCancelOrder = async (order: Order) => {
-    if (!user || order.isLocalGuest) return;
-    setBusyOrderId(order.id);
+  const handleOrderAction = async (
+    order: Order,
+    nextStatus: 'Cancelled' | 'Refund Requested',
+    reason: string,
+  ) => {
+    setActionBusyId(order.id);
     try {
-      await cancelOwnPendingOrder(order);
-      await onRefreshAccount();
+      await customerOrderAction(order, nextStatus, profile?.displayName || user?.email || 'Customer', reason);
+      onRefreshAccount();
     } finally {
-      setBusyOrderId('');
+      setActionBusyId('');
     }
   };
 
-  const allOrders = [...cloudOrders, ...guestOrders];
+  const unreadCount = notifications.filter((n) => !n.read).length;
 
   return (
-    <div className="max-w-[1240px] mx-auto px-4 sm:px-6 py-10 space-y-8">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-[#E6E2D9] pb-6">
-        <div className="space-y-1.5">
-          <p className="text-xs font-medium text-[#8A5B06]">Customer Portal</p>
-          <h1 className="font-display text-4xl sm:text-5xl font-bold tracking-tight text-[#111113]">
+    <div className="max-w-[1240px] mx-auto px-4 sm:px-6 py-10 space-y-10">
+      {/* Header */}
+      <div className="border-b border-[#E5E3DD] pb-6 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <p className="text-[11px] font-semibold tracking-[0.16em] uppercase text-[#8A5B06]">
+            Customer Portal &amp; Order Tracking
+          </p>
+          <h1 className="font-display text-4xl sm:text-5xl font-bold uppercase text-[#111113] mt-1">
             Orders &amp; Account
           </h1>
-          <p className="text-sm text-[#52525B]">
-            Track any order by reference number, or sign in with Google to manage saved addresses
-            and order history.
-          </p>
         </div>
-
-        <div className="shrink-0">
-          {user ? (
-            <div className="flex items-center gap-3 bg-white border border-[#E6E2D9] px-4 py-2.5">
-              <div className="text-right">
-                <p className="text-xs font-semibold text-[#111113]">{user.displayName || 'Account'}</p>
-                <p className="text-[11px] text-[#52525B]">{user.email}</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => void onSignOut()}
-                className="p-2 text-[#52525B] hover:text-[#111113] cursor-pointer"
-                aria-label="Sign out"
-              >
-                <LogOut className="w-4 h-4" />
-              </button>
+        {user ? (
+          <div className="flex items-center gap-4 text-xs">
+            <div className="text-right">
+              <p className="font-semibold text-[#111113]">{profile?.displayName || user.displayName}</p>
+              <p className="text-[#71717A]">{user.email}</p>
             </div>
-          ) : (
             <button
               type="button"
-              onClick={() => void onSignIn()}
-              className="px-5 py-2.5 bg-[#000000] text-[#F2B529] text-sm font-semibold hover:bg-[#1D1D21] cursor-pointer"
+              onClick={onSignOut}
+              className="px-4 py-2 border border-[#111113] font-semibold uppercase tracking-[0.1em] hover:bg-[#111113] hover:text-white cursor-pointer"
             >
-              Sign in with Google
+              Sign Out
             </button>
-          )}
-        </div>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={onSignIn}
+            className="px-5 py-2.5 bg-[#111113] text-white text-xs font-semibold uppercase tracking-[0.12em] hover:bg-[#F2B529] hover:text-[#000000] cursor-pointer"
+          >
+            Sign In with Google
+          </button>
+        )}
       </div>
 
-      {/* Navigation Tabs */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+      {/* Public PII-Free Order Tracker */}
+      <section className="bg-[#000000] text-white p-6 sm:p-8 space-y-4">
+        <div className="space-y-1">
+          <p className="text-[11px] font-semibold tracking-[0.16em] uppercase text-[#F2B529]">
+            Instant Order Status Lookup
+          </p>
+          <h2 className="font-display text-2xl sm:text-3xl font-semibold uppercase">
+            Track Any Glittarz Order Number
+          </h2>
+        </div>
+
+        <form onSubmit={handleTrackLookup} className="flex flex-col sm:flex-row gap-2 max-w-xl">
+          <div className="relative flex-1">
+            <Search className="w-4 h-4 text-white/45 absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={trackCode}
+              onChange={(e) => setTrackCode(e.target.value.toUpperCase())}
+              placeholder="Enter Order Number (e.g. GLM-2026-AB12CD)"
+              className="w-full bg-white/10 border border-white/20 text-white placeholder:text-white/45 pl-10 pr-3 py-2.5 text-sm font-mono uppercase focus:outline-none focus:border-[#F2B529]"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={searchingTrack}
+            className="px-6 py-2.5 bg-[#F2B529] text-[#000000] text-xs font-bold uppercase tracking-[0.12em] hover:bg-[#DFBA6B] cursor-pointer"
+          >
+            {searchingTrack ? 'Checking...' : 'Track Order'}
+          </button>
+        </form>
+
+        {trackError && <p className="text-xs text-[#FCA5A5]">{trackError}</p>}
+
+        {trackResult && (
+          <div className="bg-white/5 border border-white/15 p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <span className="font-mono text-lg font-bold text-[#F2B529]">
+                  {trackResult.orderNumber}
+                </span>
+                <p className="text-xs text-white/70 mt-0.5">
+                  Zone: {trackResult.deliveryZoneName} ({trackResult.deliveryEta}) &middot;{' '}
+                  {trackResult.itemCount} items &middot; {formatNaira(trackResult.total)}
+                </p>
+              </div>
+              <div className="text-right text-xs">
+                <p className="font-semibold text-white uppercase">{trackResult.status}</p>
+                <p className="text-white/65">Payment: {trackResult.paymentStatus}</p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 pt-2">
+              {ORDER_STATUS_SEQUENCE.map((stage, idx) => {
+                const currentIdx = ORDER_STATUS_SEQUENCE.indexOf(trackResult.status);
+                const reached = currentIdx >= idx;
+                return (
+                  <div
+                    key={stage}
+                    className={`p-2 border text-[10px] font-semibold uppercase tracking-[0.06em] ${
+                      reached
+                        ? 'border-[#F2B529] bg-[#F2B529]/15 text-[#F2B529]'
+                        : 'border-white/15 text-white/45'
+                    }`}
+                  >
+                    {stage}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Account Tabs */}
+      <div className="flex flex-wrap gap-2 border-b border-[#E5E3DD] pb-3">
         {(
           [
-            { id: 'track', label: 'Track Order', icon: Search },
-            { id: 'orders', label: `Order History (${allOrders.length})`, icon: Package },
-            { id: 'addresses', label: `Saved Addresses (${savedAddresses.length})`, icon: MapPin },
-            { id: 'profile', label: 'Profile', icon: UserIcon },
+            { id: 'orders', label: `Orders (${allVisibleOrders.length})`, Icon: Package },
+            { id: 'wishlist', label: `Wishlist (${wishlistProducts.length})`, Icon: Heart },
+            { id: 'notifications', label: `Notifications (${unreadCount})`, Icon: Bell },
+            { id: 'addresses', label: `Addresses (${savedAddresses.length})`, Icon: MapPin },
+            { id: 'profile', label: 'Profile', Icon: UserIcon },
           ] as const
-        ).map(({ id, label, icon: Icon }) => (
+        ).map((tab) => (
           <button
-            key={id}
+            key={tab.id}
             type="button"
-            onClick={() => setActiveTab(id)}
-            className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-              activeTab === id
-                ? 'bg-[#000000] text-[#F2B529]'
-                : 'bg-white border border-[#E6E2D9] text-[#52525B] hover:text-[#111113]'
+            onClick={() => setActiveTab(tab.id)}
+            className={`px-4 py-2 text-xs font-semibold uppercase tracking-[0.1em] inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+              activeTab === tab.id
+                ? 'bg-[#111113] text-[#F2B529]'
+                : 'bg-white border border-[#E5E3DD] text-[#111113] hover:border-[#111113]'
             }`}
           >
-            <Icon className="w-3.5 h-3.5" />
-            <span>{label}</span>
+            <tab.Icon className="w-3.5 h-3.5" />
+            {tab.label}
           </button>
         ))}
       </div>
 
-      {/* TAB 1: PUBLIC & CLOUD ORDER TRACKER */}
-      {activeTab === 'track' && (
-        <div className="bg-white border border-[#E6E2D9] p-6 sm:p-8 space-y-6 max-w-3xl">
-          <div className="space-y-1">
-            <h2 className="font-display text-2xl font-bold text-[#111113]">
-              Live Order Status Lookup
-            </h2>
-            <p className="text-xs text-[#52525B]">
-              Enter your Marketplace order number (e.g. <span className="font-mono">GLM-2026-XXXXXX</span>)
-              to view real-time fulfilment status and delivery ETA.
-            </p>
-          </div>
-
-          <form onSubmit={handleTrackSubmit} className="flex flex-col sm:flex-row gap-3">
-            <input
-              type="text"
-              value={trackInput}
-              onChange={(e) => setTrackInput(e.target.value.toUpperCase())}
-              placeholder="GLM-2026-XXXXXX"
-              className="flex-1 bg-[#FAF9F6] border border-[#E6E2D9] px-4 py-3 text-sm font-mono uppercase text-[#111113]"
-            />
-            <button
-              type="submit"
-              disabled={trackLoading}
-              className="px-6 py-3 bg-[#000000] text-[#F2B529] text-sm font-semibold hover:bg-[#1D1D21] disabled:opacity-50 cursor-pointer whitespace-nowrap"
-            >
-              {trackLoading ? 'Checking...' : 'Track Order'}
-            </button>
-          </form>
-
-          {trackError && <p className="text-xs text-red-700">{trackError}</p>}
-
-          {trackedResult && (
-            <div className="border-t border-[#E6E2D9] pt-6 space-y-6">
-              <div className="flex flex-wrap items-center justify-between gap-4">
-                <div>
-                  <p className="font-mono text-lg font-bold text-[#111113]">
-                    {trackedResult.orderNumber}
-                  </p>
-                  <p className="text-xs text-[#52525B]">
-                    {trackedResult.deliveryZoneName} &middot; ETA: {trackedResult.deliveryEta} &middot;{' '}
-                    {trackedResult.itemCount} item(s)
-                  </p>
-                </div>
-                <div className="text-right">
-                  <p className="font-mono text-base font-bold text-[#111113] tabular-nums">
-                    {formatNaira(trackedResult.total)}
-                  </p>
-                  <p className="text-xs text-[#52525B]">
-                    Payment: <span className="font-semibold text-[#111113]">{trackedResult.paymentStatus}</span>
-                  </p>
-                </div>
-              </div>
-
-              {trackedResult.status === 'Cancelled' || trackedResult.status === 'Refunded' ? (
-                <div className="bg-[#FAF9F6] border border-[#E6E2D9] p-4 text-sm font-semibold text-[#111113]">
-                  Current Status: {trackedResult.status}
-                </div>
-              ) : (
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-                  {PROGRESS_STEPS.map((stepName, idx) => {
-                    const currentIdx = PROGRESS_STEPS.indexOf(trackedResult.status);
-                    const reached = idx <= currentIdx;
-                    return (
-                      <div
-                        key={stepName}
-                        className={`p-3 border text-xs ${
-                          reached
-                            ? 'bg-[#000000] text-[#F2B529] border-[#000000] font-semibold'
-                            : 'bg-[#FAF9F6] text-[#71717A] border-[#E6E2D9]'
-                        }`}
-                      >
-                        <div className="font-mono text-[10px] opacity-70">0{idx + 1}</div>
-                        <div>{stepName}</div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-
-              <div className="flex items-center justify-between pt-2">
-                <span className="text-xs text-[#71717A]">
-                  Updated {formatTimestamp(trackedResult.updatedAt)}
-                </span>
-                <a
-                  href={buildWhatsAppUrl(
-                    `Hello Glittarz Support, please help with an update on order ${trackedResult.orderNumber}.`,
-                  )}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#8A5B06] hover:underline"
-                >
-                  <MessageCircle className="w-3.5 h-3.5" />
-                  Order-Specific WhatsApp Support
-                </a>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* TAB 2: ORDER HISTORY */}
+      {/* TAB: ORDERS */}
       {activeTab === 'orders' && (
-        <div className="space-y-4">
-          {allOrders.length === 0 ? (
-            <div className="bg-white border border-[#E6E2D9] p-10 text-center space-y-3">
-              <p className="font-display text-2xl font-bold text-[#111113]">No orders recorded yet</p>
-              <p className="text-sm text-[#52525B]">
-                {user
-                  ? 'Your completed and pending orders will appear here automatically.'
-                  : 'Sign in with Google to view synced cloud orders, or complete a checkout to see your guest receipt here.'}
-              </p>
+        <div className="space-y-5">
+          {allVisibleOrders.length === 0 ? (
+            <div className="bg-white border border-[#E5E3DD] p-8 text-center text-sm text-[#52525B]">
+              No orders placed yet. Your completed Paystack orders and timelines will appear here.
             </div>
           ) : (
-            allOrders.map((order) => (
-              <article
-                key={order.id}
-                className="bg-white border border-[#E6E2D9] p-6 space-y-4"
-              >
-                <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#F0ECE3] pb-4">
-                  <div className="space-y-1">
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-[#52525B]">
-                      <span className="font-mono font-bold text-sm text-[#111113]">
+            allVisibleOrders.map((order) => (
+              <article key={order.id} className="bg-white border border-[#E5E3DD] p-5 sm:p-6 space-y-4">
+                <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#F0EFEA] pb-4">
+                  <div>
+                    <div className="flex items-center gap-3">
+                      <span className="font-mono text-lg font-bold text-[#111113]">
                         {order.orderNumber}
                       </span>
-                      <span aria-hidden="true">&middot;</span>
-                      <span>{formatTimestamp(order.createdAt)}</span>
-                      <span aria-hidden="true">&middot;</span>
-                      <span className="font-semibold text-[#111113]">Status: {order.status}</span>
-                      <span aria-hidden="true">&middot;</span>
-                      <span>Payment: {order.paymentStatus}</span>
+                      <span className="text-xs font-semibold uppercase tracking-[0.08em] text-[#8A5B06]">
+                        {order.status}
+                      </span>
                     </div>
-                    <p className="text-xs text-[#52525B]">
-                      {order.deliveryZoneName} — {order.deliveryAddress}
+                    <p className="text-xs text-[#71717A] mt-1">
+                      {formatTimestamp(order.createdAt)} &middot; Paystack ({order.paymentMethod}):{' '}
+                      <strong className="text-[#111113]">{order.paymentStatus}</strong> &middot; Ref:{' '}
+                      <span className="font-mono">{order.paymentReference}</span>
                     </p>
                   </div>
-
                   <div className="text-right">
-                    <p className="font-mono text-base font-bold text-[#111113] tabular-nums">
+                    <p className="font-mono text-xl font-bold text-[#111113]">
                       {formatNaira(order.total)}
                     </p>
-                    <p className="text-[11px] text-[#71717A]">
-                      {order.paymentGateway} · {order.paymentMethod}
-                    </p>
+                    <p className="text-xs text-[#71717A]">{order.deliveryZoneName}</p>
                   </div>
                 </div>
 
-                <div className="space-y-1.5 text-xs">
+                {/* Line Items */}
+                <div className="divide-y divide-[#F0EFEA] text-sm">
                   {order.items.map((item, idx) => (
-                    <div key={`${item.productId}-${idx}`} className="flex justify-between gap-4">
-                      <span className="text-[#3F3F46]">
-                        {item.quantity} &times; {item.name}
-                        {item.variantSummary ? ` (${item.variantSummary})` : ''}
-                      </span>
-                      <span className="font-mono tabular-nums text-[#111113]">
-                        {formatNaira(item.price * item.quantity)}
+                    <div key={`${item.productId}-${idx}`} className="py-2.5 flex items-center justify-between gap-4">
+                      <div>
+                        <p className="font-medium text-[#111113]">
+                          {item.name}{' '}
+                          {item.variantSummary ? (
+                            <span className="text-xs text-[#71717A]">({item.variantSummary})</span>
+                          ) : null}
+                        </p>
+                        <p className="text-xs text-[#71717A]">
+                          Vendor: {item.vendorName} &middot; Qty: {item.quantity} &middot; SKU: {item.sku}
+                        </p>
+                      </div>
+                      <span className="font-mono font-semibold text-[#111113] shrink-0">
+                        {formatNaira(item.unitPrice * item.quantity)}
                       </span>
                     </div>
                   ))}
                 </div>
 
-                {order.refundNote && (
-                  <p className="text-xs text-[#52525B] bg-[#FAF9F6] border border-[#E6E2D9] p-3">
-                    Refund Audit Note ({order.refundApprovedBy}): {order.refundNote}
-                  </p>
+                {/* Order Timeline */}
+                {order.timeline && order.timeline.length > 0 && (
+                  <div className="bg-[#FAF9F6] border border-[#E5E3DD] p-4 space-y-2">
+                    <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#71717A]">
+                      Order Timeline
+                    </p>
+                    <ul className="space-y-1.5 text-xs">
+                      {order.timeline.map((t, idx) => (
+                        <li key={idx} className="flex flex-wrap items-baseline justify-between gap-2">
+                          <span>
+                            <strong className="text-[#111113]">{t.status}:</strong> {t.note}
+                          </span>
+                          <span className="font-mono text-[11px] text-[#71717A]">
+                            {formatTimestamp(t.timestamp)}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
                 )}
 
-                <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#F0ECE3]">
-                  <div className="flex items-center gap-4">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setTrackInput(order.orderNumber);
-                        setActiveTab('track');
-                        void runTrackingLookup(order.orderNumber);
-                      }}
-                      className="text-xs font-semibold text-[#111113] hover:text-[#B87D0A] cursor-pointer"
-                    >
-                      View Tracking Timeline
-                    </button>
-                    {!order.isLocalGuest && order.status === 'Pending' && (
-                      <button
-                        type="button"
-                        disabled={busyOrderId === order.id}
-                        onClick={() => void handleCancelOrder(order)}
-                        className="text-xs font-medium text-red-700 hover:underline disabled:opacity-50 cursor-pointer"
-                      >
-                        {busyOrderId === order.id ? 'Cancelling...' : 'Cancel Pending Order'}
-                      </button>
-                    )}
-                  </div>
-
+                {/* Order Actions */}
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
                   <a
                     href={buildWhatsAppUrl(
-                      `Hello Glittarz Support, I need assistance with order ${order.orderNumber} (${order.status}).`,
+                      `Hello Glittarz Support, I need assistance with Order ${order.orderNumber} (Status: ${order.status}).`,
+                      settings.supportWhatsApp,
                     )}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#8A5B06] hover:underline"
+                    className="text-xs font-semibold text-[#8A5B06] hover:underline"
                   >
-                    <MessageCircle className="w-3.5 h-3.5" />
-                    Order Support on WhatsApp
+                    WhatsApp Order Support &rarr;
                   </a>
+
+                  <div className="flex items-center gap-2">
+                    {user && order.customerUid === user.uid && order.status === 'Pending Payment' && (
+                      <button
+                        type="button"
+                        disabled={actionBusyId === order.id}
+                        onClick={() => handleOrderAction(order, 'Cancelled', 'Cancelled by customer prior to payment')}
+                        className="px-3.5 py-2 border border-[#B91C1C] text-[#B91C1C] text-xs font-semibold uppercase cursor-pointer"
+                      >
+                        Cancel Order
+                      </button>
+                    )}
+                    {user && order.customerUid === user.uid && order.status === 'Delivered' && (
+                      <button
+                        type="button"
+                        disabled={actionBusyId === order.id}
+                        onClick={() =>
+                          handleOrderAction(
+                            order,
+                            'Refund Requested',
+                            'Customer submitted return/refund request within 7-day window',
+                          )
+                        }
+                        className="px-3.5 py-2 border border-[#111113] text-[#111113] text-xs font-semibold uppercase cursor-pointer"
+                      >
+                        Request Refund
+                      </button>
+                    )}
+                  </div>
                 </div>
               </article>
             ))
@@ -470,227 +465,260 @@ export function OrdersAccountView({
         </div>
       )}
 
-      {/* TAB 3: SAVED ADDRESSES */}
-      {activeTab === 'addresses' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-          {!user ? (
-            <div className="lg:col-span-12 bg-white border border-[#E6E2D9] p-10 text-center space-y-4">
-              <p className="font-display text-2xl font-bold text-[#111113]">
-                Sign in to save Nigerian delivery addresses
-              </p>
-              <button
-                type="button"
-                onClick={() => void onSignIn()}
-                className="px-5 py-2.5 bg-[#000000] text-[#F2B529] text-sm font-semibold cursor-pointer"
-              >
-                Sign in with Google
-              </button>
+      {/* TAB: WISHLIST */}
+      {activeTab === 'wishlist' && (
+        <div>
+          {wishlistProducts.length === 0 ? (
+            <div className="bg-white border border-[#E5E3DD] p-8 text-center text-sm text-[#52525B]">
+              Your wishlist is empty. Tap the heart icon on any product to save it here.
             </div>
           ) : (
-            <>
-              <div className="lg:col-span-7 space-y-3">
-                {savedAddresses.length === 0 ? (
-                  <div className="bg-white border border-[#E6E2D9] p-8 text-sm text-[#52525B]">
-                    No saved addresses yet. Add your home or office delivery location on the right
-                    for faster one-tap checkout.
-                  </div>
-                ) : (
-                  savedAddresses.map((addr) => {
-                    const zone = deliveryZones.find((z) => z.id === addr.zoneId);
-                    return (
-                      <div
-                        key={addr.id}
-                        className="bg-white border border-[#E6E2D9] p-5 flex items-start justify-between gap-4"
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+              {wishlistProducts.map((product) => {
+                const stock = getEffectiveProductStock(product);
+                return (
+                  <div key={product.id} className="bg-white border border-[#E5E3DD] flex flex-col justify-between">
+                    <div>
+                      <button
+                        type="button"
+                        onClick={() => onSelectProduct(product.slug)}
+                        className="w-full aspect-[4/3] bg-[#F2F0EB] block cursor-pointer"
                       >
-                        <div className="space-y-1 text-xs">
-                          <p className="text-sm font-semibold text-[#111113]">
-                            {addr.label} &middot; {addr.recipientName}
-                          </p>
-                          <p className="text-[#3F3F46]">
-                            {addr.street}, {addr.city}
-                          </p>
-                          {addr.landmark && (
-                            <p className="text-[#71717A]">Landmark: {addr.landmark}</p>
-                          )}
-                          <p className="text-[#52525B]">
-                            {addr.phone} &middot; {zone?.name || addr.zoneId}
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            await deleteCustomerAddress(user.uid, addr.id);
-                            await onRefreshAccount();
-                          }}
-                          className="p-2 text-[#71717A] hover:text-red-700 cursor-pointer"
-                          aria-label={`Delete ${addr.label} address`}
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                        <ProductVisual
+                          src={product.images[0]}
+                          alt={product.name}
+                          categoryId={product.categoryId}
+                          title={product.name}
+                          className="w-full h-full"
+                        />
+                      </button>
+                      <div className="p-4">
+                        <p className="text-sm font-semibold text-[#111113] line-clamp-1">{product.name}</p>
+                        <p className="font-mono text-sm font-bold text-[#111113] mt-1">
+                          {formatNaira(getEffectiveProductPrice(product))}
+                        </p>
                       </div>
-                    );
-                  })
-                )}
-              </div>
-
-              <form
-                onSubmit={handleAddAddress}
-                className="lg:col-span-5 bg-white border border-[#E6E2D9] p-6 space-y-4"
-              >
-                <h2 className="font-display text-2xl font-bold text-[#111113] flex items-center gap-2">
-                  <Plus className="w-5 h-5 text-[#8A5B06]" />
-                  Add Delivery Address
-                </h2>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="space-y-1">
-                    <label className="text-xs font-semibold text-[#111113] block">Label</label>
-                    <input
-                      required
-                      value={addrLabel}
-                      onChange={(e) => setAddrLabel(e.target.value)}
-                      placeholder="Home / Office"
-                      className="w-full bg-[#FAF9F6] border border-[#E6E2D9] px-3 py-2 text-sm"
-                    />
+                    </div>
+                    <div className="px-4 pb-4 flex gap-2">
+                      <button
+                        type="button"
+                        disabled={stock <= 0}
+                        onClick={() => onQuickAddToCart(product)}
+                        className="flex-1 py-2 bg-[#111113] text-white text-xs font-semibold uppercase flex items-center justify-center gap-1 disabled:opacity-40 cursor-pointer"
+                      >
+                        <ShoppingBag className="w-3.5 h-3.5" /> Add
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onToggleWishlist(product.id)}
+                        aria-label="Remove from wishlist"
+                        className="px-3 py-2 border border-[#D4D2CC] hover:border-[#B91C1C] text-[#B91C1C] cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
-                  <div className="space-y-1">
-                    <label className="text-xs font-semibold text-[#111113] block">City</label>
-                    <input
-                      required
-                      value={addrCity}
-                      onChange={(e) => setAddrCity(e.target.value)}
-                      placeholder="Lagos"
-                      className="w-full bg-[#FAF9F6] border border-[#E6E2D9] px-3 py-2 text-sm"
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-xs font-semibold text-[#111113] block">Recipient Name</label>
-                  <input
-                    required
-                    value={addrRecipient}
-                    onChange={(e) => setAddrRecipient(e.target.value)}
-                    className="w-full bg-[#FAF9F6] border border-[#E6E2D9] px-3 py-2 text-sm"
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-xs font-semibold text-[#111113] block">Phone Number</label>
-                  <input
-                    required
-                    value={addrPhone}
-                    onChange={(e) => setAddrPhone(e.target.value)}
-                    placeholder="0803 000 0000"
-                    className="w-full bg-[#FAF9F6] border border-[#E6E2D9] px-3 py-2 text-sm"
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-xs font-semibold text-[#111113] block">Delivery Zone</label>
-                  <select
-                    value={addrZoneId}
-                    onChange={(e) => setAddrZoneId(e.target.value)}
-                    className="w-full bg-[#FAF9F6] border border-[#E6E2D9] px-3 py-2 text-sm"
-                  >
-                    {deliveryZones.map((z) => (
-                      <option key={z.id} value={z.id}>
-                        {z.name} ({formatNaira(z.fee)})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-xs font-semibold text-[#111113] block">Street Address</label>
-                  <input
-                    required
-                    value={addrStreet}
-                    onChange={(e) => setAddrStreet(e.target.value)}
-                    placeholder="House 12, Freedom Way"
-                    className="w-full bg-[#FAF9F6] border border-[#E6E2D9] px-3 py-2 text-sm"
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-xs font-semibold text-[#111113] block">Landmark</label>
-                  <input
-                    value={addrLandmark}
-                    onChange={(e) => setAddrLandmark(e.target.value)}
-                    placeholder="Near Dome Church"
-                    className="w-full bg-[#FAF9F6] border border-[#E6E2D9] px-3 py-2 text-sm"
-                  />
-                </div>
-
-                {addrMsg && <p className="text-xs text-emerald-800">{addrMsg}</p>}
-
-                <button
-                  type="submit"
-                  className="w-full py-2.5 bg-[#000000] text-[#F2B529] text-sm font-semibold cursor-pointer"
-                >
-                  Save Address
-                </button>
-              </form>
-            </>
+                );
+              })}
+            </div>
           )}
         </div>
       )}
 
-      {/* TAB 4: PROFILE */}
-      {activeTab === 'profile' && (
-        <div className="max-w-xl bg-white border border-[#E6E2D9] p-6 sm:p-8 space-y-5">
+      {/* TAB: NOTIFICATIONS */}
+      {activeTab === 'notifications' && (
+        <div className="space-y-3">
           {!user ? (
-            <div className="space-y-4">
-              <h2 className="font-display text-2xl font-bold text-[#111113]">Customer Profile</h2>
-              <p className="text-sm text-[#52525B]">
-                Sign in with Google to save your contact number for faster delivery updates and
-                order notifications.
-              </p>
-              <button
-                type="button"
-                onClick={() => void onSignIn()}
-                className="px-5 py-2.5 bg-[#000000] text-[#F2B529] text-sm font-semibold cursor-pointer"
-              >
-                Sign in with Google
-              </button>
+            <div className="bg-white border border-[#E5E3DD] p-8 text-sm text-[#52525B]">
+              Sign in to view real-time order and marketplace notifications.
+            </div>
+          ) : notifications.length === 0 ? (
+            <div className="bg-white border border-[#E5E3DD] p-8 text-sm text-[#52525B]">
+              No notifications yet.
             </div>
           ) : (
-            <form onSubmit={handleSaveProfile} className="space-y-4">
-              <h2 className="font-display text-2xl font-bold text-[#111113]">Account Details</h2>
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-[#111113] block">Email (Verified)</label>
+            notifications.map((n) => (
+              <div
+                key={n.id}
+                className={`p-4 border flex items-start justify-between gap-4 ${
+                  n.read ? 'bg-white border-[#E5E3DD]' : 'bg-[#FFFDF5] border-[#F2B529]'
+                }`}
+              >
+                <div className="space-y-1">
+                  <p className="text-sm font-semibold text-[#111113]">{n.title}</p>
+                  <p className="text-xs text-[#52525B]">{n.body}</p>
+                  <p className="text-[11px] text-[#71717A]">{formatTimestamp(n.createdAt)}</p>
+                </div>
+                {!n.read && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await markNotificationRead(n.id);
+                      onRefreshAccount();
+                    }}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-[#111113] hover:text-[#8A5B06] shrink-0 cursor-pointer"
+                  >
+                    <Check className="w-3.5 h-3.5" /> Mark Read
+                  </button>
+                )}
+              </div>
+            ))
+          )}
+        </div>
+      )}
+
+      {/* TAB: ADDRESSES */}
+      {activeTab === 'addresses' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
+          <div className="lg:col-span-6 space-y-3">
+            {!user ? (
+              <div className="bg-white border border-[#E5E3DD] p-6 text-sm text-[#52525B]">
+                Sign in to save Nigerian delivery addresses for faster checkout.
+              </div>
+            ) : savedAddresses.length === 0 ? (
+              <div className="bg-white border border-[#E5E3DD] p-6 text-sm text-[#52525B]">
+                No saved addresses yet. Add one on the right.
+              </div>
+            ) : (
+              savedAddresses.map((addr) => (
+                <div key={addr.id} className="bg-white border border-[#E5E3DD] p-4 flex justify-between gap-4">
+                  <div className="text-xs space-y-1">
+                    <p className="font-semibold text-sm text-[#111113]">
+                      {addr.label} — {addr.recipientName}
+                    </p>
+                    <p className="text-[#52525B]">
+                      {addr.street}, {addr.city}
+                    </p>
+                    {addr.landmark && <p className="text-[#71717A]">Landmark: {addr.landmark}</p>}
+                    <p className="font-mono text-[#71717A]">{addr.phone}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await deleteUserAddress(user.uid, addr.id);
+                      onRefreshAccount();
+                    }}
+                    className="text-[#B91C1C] hover:opacity-75 p-1 cursor-pointer self-start"
+                    aria-label="Delete address"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+
+          {user && (
+            <form onSubmit={handleAddAddress} className="lg:col-span-6 bg-white border border-[#E5E3DD] p-5 space-y-3">
+              <h3 className="text-xs font-semibold uppercase tracking-[0.14em] text-[#111113]">
+                Add Delivery Address
+              </h3>
+              <div className="grid grid-cols-2 gap-3">
                 <input
-                  disabled
-                  value={user.email || ''}
-                  className="w-full bg-[#F3F0E9] border border-[#E6E2D9] px-3 py-2.5 text-sm text-[#52525B]"
+                  value={addrLabel}
+                  onChange={(e) => setAddrLabel(e.target.value)}
+                  placeholder="Label (Home / Office)"
+                  className="border border-[#D4D2CC] px-3 py-2 text-xs"
+                />
+                <input
+                  value={addrRecipient}
+                  onChange={(e) => setAddrRecipient(e.target.value)}
+                  placeholder="Recipient Name"
+                  className="border border-[#D4D2CC] px-3 py-2 text-xs"
+                />
+                <input
+                  value={addrPhone}
+                  onChange={(e) => setAddrPhone(e.target.value)}
+                  placeholder="Phone Number"
+                  className="border border-[#D4D2CC] px-3 py-2 text-xs"
+                />
+                <select
+                  value={addrZoneId}
+                  onChange={(e) => setAddrZoneId(e.target.value)}
+                  className="border border-[#D4D2CC] px-3 py-2 text-xs bg-white"
+                >
+                  {deliveryZones.map((z) => (
+                    <option key={z.id} value={z.id}>
+                      {z.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <input
+                value={addrStreet}
+                onChange={(e) => setAddrStreet(e.target.value)}
+                placeholder="Street Address *"
+                className="w-full border border-[#D4D2CC] px-3 py-2 text-xs"
+              />
+              <div className="grid grid-cols-2 gap-3">
+                <input
+                  value={addrCity}
+                  onChange={(e) => setAddrCity(e.target.value)}
+                  placeholder="City *"
+                  className="border border-[#D4D2CC] px-3 py-2 text-xs"
+                />
+                <input
+                  value={addrLandmark}
+                  onChange={(e) => setAddrLandmark(e.target.value)}
+                  placeholder="Nearest Landmark"
+                  className="border border-[#D4D2CC] px-3 py-2 text-xs"
                 />
               </div>
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-[#111113] block">Full Name</label>
-                <input
-                  required
-                  value={profileName}
-                  onChange={(e) => setProfileName(e.target.value)}
-                  className="w-full bg-[#FAF9F6] border border-[#E6E2D9] px-3 py-2.5 text-sm"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-[#111113] block">
-                  Phone / WhatsApp Number
-                </label>
-                <input
-                  value={profilePhone}
-                  onChange={(e) => setProfilePhone(e.target.value)}
-                  placeholder="0803 000 0000"
-                  className="w-full bg-[#FAF9F6] border border-[#E6E2D9] px-3 py-2.5 text-sm"
-                />
-              </div>
-              {profileSavedMsg && <p className="text-xs text-emerald-800">{profileSavedMsg}</p>}
+              {addrMsg && <p className="text-xs text-[#8A5B06]">{addrMsg}</p>}
               <button
                 type="submit"
-                className="px-5 py-2.5 bg-[#000000] text-[#F2B529] text-sm font-semibold cursor-pointer"
+                className="px-5 py-2.5 bg-[#111113] text-white text-xs font-semibold uppercase tracking-[0.1em] cursor-pointer"
               >
-                Save Changes
+                Save Address
+              </button>
+            </form>
+          )}
+        </div>
+      )}
+
+      {/* TAB: PROFILE */}
+      {activeTab === 'profile' && (
+        <div className="max-w-lg bg-white border border-[#E5E3DD] p-6 space-y-4">
+          {!user ? (
+            <p className="text-sm text-[#52525B]">Sign in to manage your customer profile.</p>
+          ) : (
+            <form onSubmit={handleProfileSave} className="space-y-4">
+              <div>
+                <label className="text-xs font-semibold uppercase tracking-[0.1em] text-[#71717A] block mb-1">
+                  Display Name
+                </label>
+                <input
+                  value={displayName}
+                  onChange={(e) => setDisplayName(e.target.value)}
+                  className="w-full border border-[#D4D2CC] px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="text-xs font-semibold uppercase tracking-[0.1em] text-[#71717A] block mb-1">
+                  Phone Number
+                </label>
+                <input
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  className="w-full border border-[#D4D2CC] px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="text-xs font-semibold uppercase tracking-[0.1em] text-[#71717A] block mb-1">
+                  Verified Email
+                </label>
+                <input
+                  value={user.email || ''}
+                  disabled
+                  className="w-full border border-[#E5E3DD] bg-[#F5F4F0] px-3 py-2 text-sm text-[#71717A]"
+                />
+              </div>
+              {profileSavedMsg && <p className="text-xs text-[#15803D] font-semibold">{profileSavedMsg}</p>}
+              <button
+                type="submit"
+                className="px-5 py-2.5 bg-[#111113] text-white text-xs font-semibold uppercase tracking-[0.1em] cursor-pointer"
+              >
+                Update Profile
               </button>
             </form>
           )}

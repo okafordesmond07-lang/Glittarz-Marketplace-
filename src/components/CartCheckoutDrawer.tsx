@@ -1,308 +1,575 @@
 import { User } from 'firebase/auth';
 import {
   AlertCircle,
+  ArrowLeft,
   CheckCircle2,
   CreditCard,
-  Landmark,
-  MessageCircle,
+  Lock,
   Minus,
   Plus,
   ShieldCheck,
-  Smartphone,
+  ShoppingBag,
+  Tag,
   Trash2,
   X,
 } from 'lucide-react';
-import { FormEvent, useEffect, useState } from 'react';
-import { createCloudOrder } from '../services/marketplaceService';
+import { useEffect, useMemo, useState } from 'react';
+import { NIGERIAN_STATES } from '../data/launchCatalog';
 import {
-  buildWhatsAppUrl,
+  calculateCheckoutServerSide,
+  createCloudOrder,
+  deductProductStockTransaction,
+  fetchGatewayHealth,
+  GatewayHealth,
+  initializePaystackServerSide,
+  lookupResellerCode,
+  ServerCheckoutCalculation,
+  verifyPaystackServerSide,
+} from '../services/marketplaceService';
+import {
   CartItem,
   DeliveryZone,
   formatNaira,
   generateOrderNumber,
+  getEffectiveProductPrice,
+  getEffectiveProductStock,
+  MarketplaceSettings,
   Order,
-  OrderLineItem,
-  PaymentGateway,
+  OrderItemSnapshot,
   PaymentMethod,
+  Product,
+  ProductVariant,
   Promotion,
+  ResellerCode,
   SavedAddress,
   UserProfile,
+  VALIDATION,
 } from '../types';
 import { ProductVisual } from './ProductVisual';
 
 interface CartCheckoutDrawerProps {
   open: boolean;
   items: CartItem[];
+  products: Product[];
   deliveryZones: DeliveryZone[];
   promotions: Promotion[];
+  settings: MarketplaceSettings;
+  activeReferralCode: string;
   user: User | null;
   profile: UserProfile | null;
   savedAddresses: SavedAddress[];
   onClose: () => void;
-  onUpdateQty: (index: number, qty: number) => void;
-  onRemoveItem: (index: number) => void;
+  onUpdateQty: (key: string, nextQty: number) => void;
+  onChangeItemVariant: (key: string, product: Product, variant: ProductVariant) => void;
+  onRemoveItem: (key: string) => void;
   onClearCart: () => void;
-  onSignIn: () => Promise<void>;
-  onOrderCreated: (order: Order) => void;
-  onTrackOrder: (orderNumber: string) => void;
+  onOrderCompleted: (order: Order) => void;
+  onSignIn: () => void;
 }
 
-type DrawerStep = 'bag' | 'details' | 'payment' | 'result';
+type DrawerStep = 'cart' | 'checkout' | 'confirm';
 
 export function CartCheckoutDrawer({
   open,
   items,
+  products,
   deliveryZones,
   promotions,
+  settings,
+  activeReferralCode,
   user,
   profile,
   savedAddresses,
   onClose,
   onUpdateQty,
+  onChangeItemVariant,
   onRemoveItem,
   onClearCart,
+  onOrderCompleted,
   onSignIn,
-  onOrderCreated,
-  onTrackOrder,
 }: CartCheckoutDrawerProps) {
-  const [step, setStep] = useState<DrawerStep>('bag');
-  const [promoInput, setPromoInput] = useState('');
-  const [appliedPromo, setAppliedPromo] = useState<Promotion | null>(null);
-  const [promoError, setPromoError] = useState('');
+  const [step, setStep] = useState<DrawerStep>('cart');
+  const [gatewayHealth, setGatewayHealth] = useState<GatewayHealth>({
+    status: 'ok',
+    paystackLiveConfigured: false,
+    paystackMode: 'sandbox',
+  });
 
+  // Checkout fields
   const [customerName, setCustomerName] = useState('');
   const [customerEmail, setCustomerEmail] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
-  const [zoneId, setZoneId] = useState(deliveryZones[0]?.id || 'zone-lagos-mainland');
+  const [deliveryState, setDeliveryState] = useState('Lagos');
+  const [deliveryCity, setDeliveryCity] = useState('');
   const [deliveryAddress, setDeliveryAddress] = useState('');
   const [deliveryLandmark, setDeliveryLandmark] = useState('');
-
-  const [gateway, setGateway] = useState<PaymentGateway>('Paystack');
+  const [deliveryZoneId, setDeliveryZoneId] = useState(deliveryZones[0]?.id || '');
+  const [promoInput, setPromoInput] = useState('');
+  const [appliedPromo, setAppliedPromo] = useState<Promotion | null>(null);
+  const [promoFeedback, setPromoFeedback] = useState('');
+  const [referralInput, setReferralInput] = useState(activeReferralCode);
+  const [verifiedReseller, setVerifiedReseller] = useState<ResellerCode | null>(null);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('Card');
-  const [submitting, setSubmitting] = useState(false);
-  const [checkoutError, setCheckoutError] = useState('');
+
+  const [serverCalc, setServerCalc] = useState<ServerCheckoutCalculation | null>(null);
+  const [processing, setProcessing] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
   const [completedOrder, setCompletedOrder] = useState<Order | null>(null);
 
   useEffect(() => {
-    if (profile) {
-      setCustomerName((prev) => prev || profile.displayName || '');
-      setCustomerEmail((prev) => prev || profile.email || '');
-      setCustomerPhone((prev) => prev || profile.phone || '');
-    } else if (user) {
-      setCustomerName((prev) => prev || user.displayName || '');
-      setCustomerEmail((prev) => prev || user.email || '');
+    if (!open) return;
+    fetchGatewayHealth().then(setGatewayHealth);
+  }, [open]);
+
+  useEffect(() => {
+    if (!deliveryZoneId && deliveryZones[0]) {
+      setDeliveryZoneId(deliveryZones[0].id);
+    }
+  }, [deliveryZones, deliveryZoneId]);
+
+  useEffect(() => {
+    if (activeReferralCode) {
+      setReferralInput(activeReferralCode);
+    }
+  }, [activeReferralCode]);
+
+  useEffect(() => {
+    if (profile || user) {
+      setCustomerName((prev) => prev || profile?.displayName || user?.displayName || '');
+      setCustomerEmail((prev) => prev || profile?.email || user?.email || '');
+      setCustomerPhone((prev) => prev || profile?.phone || '');
     }
   }, [profile, user]);
 
   useEffect(() => {
-    if (savedAddresses.length > 0 && !deliveryAddress) {
-      const def = savedAddresses.find((a) => a.isDefault) || savedAddresses[0];
-      setZoneId(def.zoneId || deliveryZones[0]?.id || 'zone-lagos-mainland');
-      setDeliveryAddress(`${def.street}, ${def.city}`);
-      setDeliveryLandmark(def.landmark || '');
-      if (!customerPhone && def.phone) setCustomerPhone(def.phone);
-      if (!customerName && def.recipientName) setCustomerName(def.recipientName);
+    const defAddr = savedAddresses.find((a) => a.isDefault) || savedAddresses[0];
+    if (defAddr && !deliveryAddress) {
+      setDeliveryAddress(defAddr.street);
+      setDeliveryCity(defAddr.city);
+      setDeliveryLandmark(defAddr.landmark);
+      setDeliveryZoneId(defAddr.zoneId || deliveryZones[0]?.id || '');
+      setCustomerName((prev) => prev || defAddr.recipientName);
+      setCustomerPhone((prev) => prev || defAddr.phone);
     }
-  }, [savedAddresses, deliveryAddress, deliveryZones, customerPhone, customerName]);
+  }, [savedAddresses, deliveryAddress, deliveryZones]);
+
+  useEffect(() => {
+    const code = referralInput.trim().toUpperCase();
+    if (!code) {
+      setVerifiedReseller(null);
+      return;
+    }
+    let active = true;
+    lookupResellerCode(code).then((res) => {
+      if (active) setVerifiedReseller(res);
+    });
+    return () => {
+      active = false;
+    };
+  }, [referralInput]);
+
+  const activeZone = useMemo(
+    () => deliveryZones.find((z) => z.id === deliveryZoneId) || deliveryZones[0],
+    [deliveryZones, deliveryZoneId],
+  );
+
+  const localSubtotal = useMemo(
+    () => items.reduce((sum, item) => sum + item.price * item.quantity, 0),
+    [items],
+  );
+
+  const localDeliveryFee = activeZone ? activeZone.fee : 0;
+
+  const localDiscount = useMemo(() => {
+    if (!appliedPromo || !appliedPromo.active) return 0;
+    if (localSubtotal < appliedPromo.minOrderAmount) return 0;
+    return appliedPromo.discountType === 'percent'
+      ? Math.round((localSubtotal * Math.min(100, appliedPromo.discountValue)) / 100)
+      : Math.min(localSubtotal, appliedPromo.discountValue);
+  }, [appliedPromo, localSubtotal]);
+
+  const displayedSubtotal = serverCalc ? serverCalc.subtotal : localSubtotal;
+  const displayedDeliveryFee = serverCalc ? serverCalc.deliveryFee : localDeliveryFee;
+  const displayedDiscount = serverCalc ? serverCalc.discountAmount : localDiscount;
+  const displayedTotal = serverCalc
+    ? serverCalc.total
+    : Math.max(0, localSubtotal + localDeliveryFee - localDiscount);
+
+  const isSelfReferral = Boolean(
+    verifiedReseller && user && verifiedReseller.ownerUid === user.uid,
+  );
+
+  const handleApplyPromo = () => {
+    const code = promoInput.trim().toUpperCase();
+    setPromoFeedback('');
+    if (!code) {
+      setAppliedPromo(null);
+      return;
+    }
+    const found = promotions.find((p) => p.active && p.code.toUpperCase() === code);
+    if (!found) {
+      setAppliedPromo(null);
+      setPromoFeedback('Discount code not found or inactive.');
+      return;
+    }
+    if (localSubtotal < found.minOrderAmount) {
+      setAppliedPromo(null);
+      setPromoFeedback(`Minimum order of ${formatNaira(found.minOrderAmount)} required for ${found.code}.`);
+      return;
+    }
+    setAppliedPromo(found);
+    setServerCalc(null);
+    setPromoFeedback(`Applied ${found.code} (${found.title}).`);
+  };
+
+  const proceedToCheckout = async () => {
+    setErrorMsg('');
+    // Validate live stock on every item before entering checkout
+    for (const item of items) {
+      const liveProd = products.find((p) => p.id === item.productId);
+      if (!liveProd || liveProd.status !== 'Approved') {
+        setErrorMsg(`"${item.name}" is no longer available in the approved catalogue.`);
+        return;
+      }
+      const liveStock = getEffectiveProductStock(liveProd, item.variantId);
+      if (liveStock < item.quantity) {
+        setErrorMsg(
+          `Insufficient stock for "${item.name}". Available: ${liveStock}, requested: ${item.quantity}.`,
+        );
+        return;
+      }
+    }
+
+    setStep('checkout');
+
+    // Run authoritative server-side checkout recalculation immediately
+    try {
+      const calc = await calculateCheckoutServerSide({
+        items: items.map((i) => ({
+          productId: i.productId,
+          variantId: i.variantId || undefined,
+          quantity: i.quantity,
+        })),
+        deliveryZoneId: activeZone?.id || '',
+        promoCode: appliedPromo?.code || '',
+        resellerCode: verifiedReseller?.code || '',
+      });
+      setServerCalc(calc);
+    } catch (err) {
+      // Allow checkout to continue with clear feedback if product isn't synced yet
+      console.warn('Server calculation notice:', err);
+    }
+  };
+
+  const handlePlaceOrder = async (simulateOutcome: 'success' | 'failed') => {
+    setErrorMsg('');
+
+    if (!settings.allowGuestCheckout && !user) {
+      setErrorMsg('Guest checkout is disabled by marketplace settings. Please sign in first.');
+      return;
+    }
+    if (customerName.trim().length < 2) {
+      setErrorMsg('Please enter the recipient’s full name.');
+      return;
+    }
+    if (!VALIDATION.EMAIL_REGEX.test(customerEmail.trim())) {
+      setErrorMsg('Please enter a valid email address for your order receipt.');
+      return;
+    }
+    if (!VALIDATION.PHONE_REGEX.test(customerPhone.trim())) {
+      setErrorMsg('Please enter a valid Nigerian phone number.');
+      return;
+    }
+    if (deliveryAddress.trim().length < 4 || deliveryCity.trim().length < 2) {
+      setErrorMsg('Please provide your delivery city and full street address.');
+      return;
+    }
+    if (!activeZone) {
+      setErrorMsg('Please select a valid delivery zone.');
+      return;
+    }
+
+    setProcessing(true);
+    try {
+      // Step 1: Authoritative server-side price & stock calculation
+      const authoritative = await calculateCheckoutServerSide({
+        items: items.map((i) => ({
+          productId: i.productId,
+          variantId: i.variantId || undefined,
+          quantity: i.quantity,
+        })),
+        deliveryZoneId: activeZone.id,
+        promoCode: appliedPromo?.code || promoInput.trim().toUpperCase(),
+        resellerCode: verifiedReseller?.code || '',
+      });
+      setServerCalc(authoritative);
+
+      const orderNumber = generateOrderNumber();
+      const orderId = `ord_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const paymentReference = `PSK_${Date.now()}_${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
+
+      // Step 2: Initialize Paystack transaction on Express server
+      const initResult = await initializePaystackServerSide({
+        email: customerEmail.trim(),
+        amountNgn: authoritative.total,
+        reference: paymentReference,
+        orderNumber,
+        channels:
+          paymentMethod === 'Card'
+            ? ['card']
+            : paymentMethod === 'Bank Transfer'
+            ? ['bank_transfer', 'bank']
+            : ['ussd'],
+      });
+
+      // Step 3: Verify payment status server-side (never trusting client claim)
+      const verifyResult = await verifyPaystackServerSide({
+        reference: initResult.reference,
+        expectedAmountNgn: authoritative.total,
+        simulateOutcome,
+        channel: paymentMethod,
+      });
+
+      const isPaid = verifyResult.verified && verifyResult.status === 'Paid';
+
+      // Build authoritative order snapshots with vendor attribution
+      const snapshotItems: OrderItemSnapshot[] = authoritative.items.map((vi) => {
+        const localItem = items.find(
+          (ci) => ci.productId === vi.productId && (ci.variantId || '') === (vi.variantId || ''),
+        );
+        const prod = products.find((p) => p.id === vi.productId);
+        return {
+          productId: vi.productId,
+          variantId: vi.variantId,
+          sku: vi.sku,
+          name: vi.name,
+          vendorId: vi.vendorId,
+          vendorName: vi.vendorName,
+          vendorOwnerUid: prod?.vendorOwnerUid || localItem?.vendorOwnerUid || 'glittarz-system',
+          categoryId: vi.categoryId,
+          unitPrice: vi.unitPrice,
+          vendorBasePrice: vi.vendorBasePrice,
+          quantity: vi.quantity,
+          variantSummary: vi.variantSummary,
+          image: localItem?.image || prod?.images[0] || '',
+        };
+      });
+
+      const vendorIds = Array.from(new Set(snapshotItems.map((i) => i.vendorId))).slice(0, 20);
+      const vendorOwnerUids = Array.from(
+        new Set(snapshotItems.map((i) => i.vendorOwnerUid).filter(Boolean)),
+      ).slice(0, 20);
+
+      // Calculate reseller commission (Model A percentage or Model B approved price margin)
+      let resellerCommissionAmount = 0;
+      const validReseller =
+        verifiedReseller && !isSelfReferral && isPaid ? verifiedReseller : null;
+
+      if (validReseller) {
+        for (const vi of authoritative.items) {
+          if (validReseller.model === 'margin' && vi.resellerApprovedPrice > 0 && vi.unitPrice > vi.resellerApprovedPrice) {
+            resellerCommissionAmount += (vi.unitPrice - vi.resellerApprovedPrice) * vi.quantity;
+          } else {
+            const pct = vi.resellerCommissionPercent || settings.defaultResellerCommissionPercent || 0;
+            resellerCommissionAmount += Math.round((vi.unitPrice * vi.quantity * pct) / 100);
+          }
+        }
+      }
+
+      // Step 4: Atomic transactional stock deduction when payment is verified & user signed in
+      if (isPaid && user) {
+        await deductProductStockTransaction(
+          authoritative.items.map((i) => ({
+            productId: i.productId,
+            variantId: i.variantId,
+            quantity: i.quantity,
+          })),
+        );
+      }
+
+      const nowIso = new Date().toISOString();
+      const orderPayload: Omit<Order, 'createdAt' | 'updatedAt'> = {
+        id: orderId,
+        orderNumber,
+        customerUid: user?.uid || 'guest',
+        customerName: customerName.trim(),
+        customerEmail: customerEmail.trim(),
+        customerPhone: customerPhone.trim(),
+        deliveryZoneId: activeZone.id,
+        deliveryZoneName: authoritative.deliveryZoneName,
+        deliveryState,
+        deliveryCity: deliveryCity.trim(),
+        deliveryAddress: deliveryAddress.trim(),
+        deliveryLandmark: deliveryLandmark.trim(),
+        items: snapshotItems,
+        vendorIds,
+        vendorOwnerUids,
+        subtotal: authoritative.subtotal,
+        deliveryFee: authoritative.deliveryFee,
+        discountAmount: authoritative.discountAmount,
+        promoCode: authoritative.promoCode,
+        total: authoritative.total,
+        resellerCode: validReseller?.code || '',
+        resellerId: validReseller?.resellerId || '',
+        resellerCommissionAmount: Math.round(resellerCommissionAmount),
+        paymentGateway: 'Paystack',
+        paymentMethod,
+        paymentReference: verifyResult.reference,
+        paymentVerificationSource: verifyResult.source,
+        paymentStatus: isPaid ? 'Paid' : 'Failed',
+        status: isPaid ? 'Paid' : 'Pending Payment',
+        timeline: [
+          {
+            status: 'Pending Payment',
+            note: `Order created (${snapshotItems.reduce((s, i) => s + i.quantity, 0)} items).`,
+            timestamp: nowIso,
+            actor: customerName.trim(),
+          },
+          {
+            status: isPaid ? 'Paid' : 'Pending Payment',
+            note: isPaid
+              ? `Paystack payment verified via ${verifyResult.source} (Ref: ${verifyResult.reference}).`
+              : `Paystack payment failed or not confirmed (Ref: ${verifyResult.reference}).`,
+            timestamp: nowIso,
+            actor: 'Paystack Server Verifier',
+          },
+        ],
+        refundNote: '',
+        refundApprovedBy: '',
+      };
+
+      // Persist to Firestore if authenticated; save guest receipt locally otherwise
+      if (user) {
+        await createCloudOrder(
+          orderPayload,
+          authoritative.deliveryEta,
+          validReseller && resellerCommissionAmount > 0
+            ? {
+                resellerId: validReseller.resellerId,
+                resellerOwnerUid: validReseller.ownerUid,
+                referralCode: validReseller.code,
+                model: validReseller.model,
+                commissionAmount: resellerCommissionAmount,
+              }
+            : null,
+        );
+      }
+
+      const finalOrder: Order = { ...orderPayload, createdAt: nowIso, updatedAt: nowIso };
+      setCompletedOrder(finalOrder);
+      onOrderCompleted(finalOrder);
+      if (isPaid) {
+        onClearCart();
+      }
+      setStep('confirm');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to complete checkout.');
+    } finally {
+      setProcessing(false);
+    }
+  };
 
   if (!open) return null;
 
-  const activeZone = deliveryZones.find((z) => z.id === zoneId) || deliveryZones[0];
-  const subtotal = items.reduce((sum, item) => sum + item.price * item.quantity, 0);
-  const deliveryFee = items.length > 0 && activeZone ? activeZone.fee : 0;
-
-  let discountAmount = 0;
-  if (appliedPromo && appliedPromo.active && subtotal >= appliedPromo.minOrderAmount) {
-    discountAmount =
-      appliedPromo.discountType === 'percent'
-        ? Math.round((subtotal * appliedPromo.discountValue) / 100)
-        : Math.min(subtotal, appliedPromo.discountValue);
-  }
-  const total = Math.max(0, subtotal + deliveryFee - discountAmount);
-
-  const handleApplyPromo = () => {
-    setPromoError('');
-    const code = promoInput.trim().toUpperCase();
-    if (!code) return;
-    const match = promotions.find((p) => p.active && p.code.toUpperCase() === code);
-    if (!match) {
-      setPromoError('Invalid or expired promo code.');
-      setAppliedPromo(null);
-      return;
-    }
-    if (subtotal < match.minOrderAmount) {
-      setPromoError(`Minimum order of ${formatNaira(match.minOrderAmount)} required for ${match.code}.`);
-      setAppliedPromo(null);
-      return;
-    }
-    setAppliedPromo(match);
-  };
-
-  const handleDetailsContinue = (e: FormEvent) => {
-    e.preventDefault();
-    setCheckoutError('');
-    if (customerName.trim().length < 2) {
-      setCheckoutError('Please enter your full name.');
-      return;
-    }
-    if (!customerEmail.includes('@')) {
-      setCheckoutError('Please enter a valid email address for order updates.');
-      return;
-    }
-    if (customerPhone.trim().length < 7) {
-      setCheckoutError('Please enter an active Nigerian phone number for delivery dispatch.');
-      return;
-    }
-    if (deliveryAddress.trim().length < 4) {
-      setCheckoutError('Please enter your street address.');
-      return;
-    }
-    setStep('payment');
-  };
-
-  const processGatewayVerification = async (simulateFailure: boolean) => {
-    if (!activeZone || items.length === 0) return;
-    setSubmitting(true);
-    setCheckoutError('');
-
-    const orderId = `ord-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-    const orderNumber = generateOrderNumber();
-    const paymentRef = `${gateway === 'Paystack' ? 'PSK' : 'FLW'}-${Date.now().toString().slice(-8)}`;
-    const lineItems: OrderLineItem[] = items.map((item) => ({
-      productId: item.productId,
-      name: item.name,
-      sku: item.sku,
-      vendorId: item.vendorId,
-      categoryId: item.categoryId,
-      price: item.price,
-      quantity: item.quantity,
-      variantSummary: [item.selectedSize, item.selectedColour, item.selectedModel]
-        .filter(Boolean)
-        .join(' / '),
-    }));
-
-    const paymentStatus = simulateFailure ? 'Failed' : 'Paid';
-    const orderStatus = simulateFailure ? 'Pending' : 'Confirmed';
-
-    const newOrder: Order = {
-      id: orderId,
-      orderNumber,
-      customerUid: user?.uid || 'guest',
-      customerName: customerName.trim(),
-      customerEmail: customerEmail.trim(),
-      customerPhone: customerPhone.trim(),
-      deliveryZoneId: activeZone.id,
-      deliveryZoneName: activeZone.name,
-      deliveryAddress: deliveryAddress.trim(),
-      deliveryLandmark: deliveryLandmark.trim(),
-      items: lineItems,
-      subtotal,
-      deliveryFee,
-      discountAmount,
-      promoCode: appliedPromo ? appliedPromo.code : '',
-      total,
-      paymentGateway: gateway,
-      paymentMethod,
-      paymentReference: paymentRef,
-      paymentStatus,
-      status: orderStatus,
-      refundNote: '',
-      refundApprovedBy: '',
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-      isLocalGuest: !user,
-    };
-
-    try {
-      if (user && user.emailVerified) {
-        const { createdAt: _c, updatedAt: _u, isLocalGuest: _g, ...cloudPayload } = newOrder;
-        await createCloudOrder(cloudPayload, activeZone.eta);
-      }
-      onOrderCreated(newOrder);
-      setCompletedOrder(newOrder);
-      if (!simulateFailure) {
-        onClearCart();
-      }
-      setStep('result');
-    } catch (err) {
-      setCheckoutError(
-        err instanceof Error ? err.message : 'Unable to record order. Please try again.',
-      );
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const resetAndClose = () => {
-    setStep('bag');
-    setCheckoutError('');
-    setCompletedOrder(null);
-    onClose();
-  };
-
   return (
-    <div
-      className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-[1px]"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Shopping Bag and Checkout"
-    >
-      <div className="w-full max-w-lg bg-[#FAF9F6] h-full flex flex-col border-l border-[#E6E2D9] shadow-2xl">
-        {/* Drawer Top Bar */}
-        <div className="bg-[#000000] text-white px-6 py-4 flex items-center justify-between">
-          <div>
-            <h2 className="font-display text-2xl font-bold tracking-tight">
-              {step === 'bag' && 'Shopping Bag'}
-              {step === 'details' && 'Delivery & Contact'}
-              {step === 'payment' && 'Verify Online Payment'}
-              {step === 'result' &&
-                (completedOrder?.paymentStatus === 'Paid' ? 'Order Confirmed' : 'Payment Declined')}
+    <div className="fixed inset-0 z-50 flex justify-end bg-black/60">
+      <div className="w-full max-w-xl bg-[#FAF9F6] h-full flex flex-col shadow-2xl border-l border-[#E5E3DD]">
+        {/* Drawer Header */}
+        <div className="bg-[#000000] text-white px-5 py-4 flex items-center justify-between border-b border-white/10">
+          <div className="flex items-center gap-3">
+            {step === 'checkout' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setStep('cart');
+                  setErrorMsg('');
+                }}
+                aria-label="Back to cart"
+                className="text-white/80 hover:text-[#F2B529] cursor-pointer"
+              >
+                <ArrowLeft className="w-5 h-5" />
+              </button>
+            )}
+            <h2 className="font-display text-2xl font-bold uppercase tracking-wide">
+              {step === 'cart'
+                ? `Shopping Bag (${items.reduce((s, i) => s + i.quantity, 0)})`
+                : step === 'checkout'
+                ? 'Secure Paystack Checkout'
+                : 'Order Confirmation'}
             </h2>
-            <p className="text-xs text-[#DFBA6B]">
-              {step === 'bag' && `${items.reduce((s, i) => s + i.quantity, 0)} items · Naira checkout`}
-              {step === 'details' && 'Guest or account checkout · Flat Nigerian zones'}
-              {step === 'payment' && 'Card details never touch The Marketplace servers'}
-              {step === 'result' && completedOrder?.orderNumber}
-            </p>
           </div>
           <button
             type="button"
-            onClick={resetAndClose}
-            className="p-2 text-white/75 hover:text-[#F2B529] cursor-pointer min-w-[40px] min-h-[40px] flex items-center justify-center"
-            aria-label="Close bag"
+            onClick={() => {
+              if (step === 'confirm') {
+                setStep('cart');
+                setCompletedOrder(null);
+              }
+              onClose();
+            }}
+            aria-label="Close drawer"
+            className="p-2 text-white/80 hover:text-[#F2B529] cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Drawer Body */}
-        <div className="flex-1 overflow-y-auto p-6 space-y-6">
-          {/* STEP 1: BAG */}
-          {step === 'bag' && (
+        <div className="flex-1 overflow-y-auto p-5 space-y-5">
+          {errorMsg && (
+            <div className="bg-[#FEF2F2] border border-[#FECACA] text-[#991B1B] p-3.5 text-xs flex items-start gap-2.5">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{errorMsg}</span>
+            </div>
+          )}
+
+          {/* STEP 1: CART */}
+          {step === 'cart' && (
             <>
               {items.length === 0 ? (
-                <div className="bg-white border border-[#E6E2D9] p-10 text-center space-y-3">
-                  <p className="font-display text-2xl font-bold text-[#111113]">Your bag is empty</p>
-                  <p className="text-sm text-[#52525B]">
-                    Browse our 12 Nigerian departments and add items to review delivery fees and totals.
+                <div className="py-16 text-center space-y-4">
+                  <ShoppingBag className="w-10 h-10 text-[#A1A1AA] mx-auto" />
+                  <h3 className="font-display text-2xl font-semibold uppercase text-[#111113]">
+                    Your Bag Is Empty
+                  </h3>
+                  <p className="text-sm text-[#52525B] max-w-xs mx-auto">
+                    Browse approved marketplace products and add items to calculate delivery and checkout.
                   </p>
                   <button
                     type="button"
-                    onClick={resetAndClose}
-                    className="px-5 py-2.5 bg-[#000000] text-[#F2B529] text-sm font-semibold cursor-pointer"
+                    onClick={onClose}
+                    className="px-6 py-2.5 bg-[#111113] text-white text-xs font-semibold uppercase tracking-[0.12em] cursor-pointer"
                   >
                     Continue Shopping
                   </button>
                 </div>
               ) : (
-                <>
-                  <div className="space-y-3">
-                    {items.map((item, idx) => (
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-[#52525B]">Stock validated against live inventory</span>
+                    <button
+                      type="button"
+                      onClick={onClearCart}
+                      className="text-[#B91C1C] font-medium hover:underline cursor-pointer"
+                    >
+                      Clear Cart
+                    </button>
+                  </div>
+
+                  {items.map((item) => {
+                    const liveProd = products.find((p) => p.id === item.productId);
+                    const liveStock = liveProd
+                      ? getEffectiveProductStock(liveProd, item.variantId)
+                      : item.stock;
+                    const availableVariants =
+                      liveProd?.variants.filter((v) => v.available && v.stock > 0) || [];
+
+                    return (
                       <div
-                        key={`${item.productId}-${item.selectedSize}-${item.selectedColour}-${idx}`}
-                        className="bg-white border border-[#E6E2D9] p-4 flex gap-4"
+                        key={item.key}
+                        className="bg-white border border-[#E5E3DD] p-3.5 flex gap-3.5"
                       >
-                        <div className="w-20 h-20 bg-[#F3F0E9] shrink-0 overflow-hidden">
+                        <div className="w-20 h-20 bg-[#F2F0EB] shrink-0 overflow-hidden">
                           <ProductVisual
                             src={item.image}
                             alt={item.name}
@@ -311,137 +578,110 @@ export function CartCheckoutDrawer({
                             className="w-full h-full"
                           />
                         </div>
-                        <div className="flex-1 min-w-0 space-y-1">
+
+                        <div className="flex-1 min-w-0 space-y-2">
                           <div className="flex items-start justify-between gap-2">
-                            <h3 className="text-sm font-semibold text-[#111113] line-clamp-1">
-                              {item.name}
-                            </h3>
+                            <div className="min-w-0">
+                              <p className="text-sm font-semibold text-[#111113] truncate">
+                                {item.name}
+                              </p>
+                              <p className="text-[11px] text-[#71717A]">
+                                {item.vendorName} &middot; {liveStock} available
+                              </p>
+                            </div>
                             <button
                               type="button"
-                              onClick={() => onRemoveItem(idx)}
-                              className="text-[#71717A] hover:text-red-700 cursor-pointer p-1"
-                              aria-label={`Remove ${item.name}`}
+                              onClick={() => onRemoveItem(item.key)}
+                              aria-label="Remove item"
+                              className="text-[#71717A] hover:text-[#B91C1C] cursor-pointer p-1"
                             >
                               <Trash2 className="w-4 h-4" />
                             </button>
                           </div>
-                          {(item.selectedSize || item.selectedColour || item.selectedModel) && (
-                            <p className="text-xs text-[#52525B]">
-                              {[item.selectedSize, item.selectedColour, item.selectedModel]
-                                .filter(Boolean)
-                                .join(' · ')}
-                            </p>
+
+                          {/* Variation switcher directly in cart */}
+                          {liveProd && availableVariants.length > 1 && (
+                            <select
+                              value={item.variantId}
+                              onChange={(e) => {
+                                const nextV = availableVariants.find((v) => v.id === e.target.value);
+                                if (nextV) onChangeItemVariant(item.key, liveProd, nextV);
+                              }}
+                              aria-label={`Change variation for ${item.name}`}
+                              className="w-full border border-[#D4D2CC] px-2 py-1 text-xs bg-[#FAF9F6]"
+                            >
+                              {availableVariants.map((v) => (
+                                <option key={v.id} value={v.id}>
+                                  {v.label} — {formatNaira(getEffectiveProductPrice(liveProd, v.id))} ({v.stock} left)
+                                </option>
+                              ))}
+                            </select>
                           )}
-                          <div className="flex items-center justify-between pt-2">
-                            <div className="inline-flex items-center border border-[#E6E2D9]">
+                          {item.variantLabel && availableVariants.length <= 1 && (
+                            <p className="text-xs text-[#52525B]">Variation: {item.variantLabel}</p>
+                          )}
+
+                          <div className="flex items-center justify-between pt-1">
+                            <div className="inline-flex items-center border border-[#D4D2CC]">
                               <button
                                 type="button"
-                                onClick={() => onUpdateQty(idx, item.quantity - 1)}
-                                className="px-2 py-1 text-[#111113] hover:bg-[#F3F0E9] cursor-pointer"
+                                onClick={() => onUpdateQty(item.key, item.quantity - 1)}
+                                className="px-2.5 py-1 hover:bg-[#F2F0EB] cursor-pointer"
                                 aria-label="Decrease quantity"
                               >
-                                <Minus className="w-3.5 h-3.5" />
+                                <Minus className="w-3 h-3" />
                               </button>
-                              <span className="px-2.5 text-xs font-mono font-semibold tabular-nums">
+                              <span className="px-3 font-mono text-xs font-semibold tabular-nums">
                                 {item.quantity}
                               </span>
                               <button
                                 type="button"
-                                onClick={() => onUpdateQty(idx, item.quantity + 1)}
-                                className="px-2 py-1 text-[#111113] hover:bg-[#F3F0E9] cursor-pointer"
+                                disabled={item.quantity >= liveStock}
+                                onClick={() => onUpdateQty(item.key, item.quantity + 1)}
+                                className="px-2.5 py-1 hover:bg-[#F2F0EB] disabled:opacity-35 cursor-pointer"
                                 aria-label="Increase quantity"
                               >
-                                <Plus className="w-3.5 h-3.5" />
+                                <Plus className="w-3 h-3" />
                               </button>
                             </div>
-                            <span className="font-mono text-sm font-semibold text-[#111113] tabular-nums">
+                            <span className="font-mono text-sm font-bold text-[#111113] tabular-nums">
                               {formatNaira(item.price * item.quantity)}
                             </span>
                           </div>
                         </div>
                       </div>
-                    ))}
-                  </div>
-
-                  {/* Delivery Zone Preview & Promo Code */}
-                  <div className="bg-white border border-[#E6E2D9] p-4 space-y-4">
-                    <div className="space-y-1.5">
-                      <label htmlFor="bag-zone" className="text-xs font-semibold text-[#111113] block">
-                        Delivery Zone
-                      </label>
-                      <select
-                        id="bag-zone"
-                        value={zoneId}
-                        onChange={(e) => setZoneId(e.target.value)}
-                        className="w-full bg-[#FAF9F6] border border-[#E6E2D9] px-3 py-2 text-xs text-[#111113]"
-                      >
-                        {deliveryZones.map((zone) => (
-                          <option key={zone.id} value={zone.id}>
-                            {zone.name} — {formatNaira(zone.fee)} ({zone.eta})
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <label htmlFor="bag-promo" className="text-xs font-semibold text-[#111113] block">
-                        Promo Code (try GLITTARZ10 or LAGOSFREE)
-                      </label>
-                      <div className="flex gap-2">
-                        <input
-                          id="bag-promo"
-                          type="text"
-                          value={promoInput}
-                          onChange={(e) => setPromoInput(e.target.value.toUpperCase())}
-                          placeholder="Enter code"
-                          className="flex-1 bg-[#FAF9F6] border border-[#E6E2D9] px-3 py-2 text-xs font-mono uppercase text-[#111113]"
-                        />
-                        <button
-                          type="button"
-                          onClick={handleApplyPromo}
-                          className="px-4 py-2 bg-[#111113] text-white text-xs font-semibold hover:bg-[#27272A] cursor-pointer"
-                        >
-                          Apply
-                        </button>
-                      </div>
-                      {promoError && <p className="text-xs text-red-700">{promoError}</p>}
-                      {appliedPromo && (
-                        <p className="text-xs text-emerald-800">
-                          Applied {appliedPromo.code}: {appliedPromo.title}
-                        </p>
-                      )}
-                    </div>
-                  </div>
-                </>
+                    );
+                  })}
+                </div>
               )}
             </>
           )}
 
-          {/* STEP 2: DELIVERY DETAILS */}
-          {step === 'details' && (
-            <form id="checkout-details-form" onSubmit={handleDetailsContinue} className="space-y-4">
+          {/* STEP 2: CHECKOUT */}
+          {step === 'checkout' && (
+            <div className="space-y-5">
+              {/* Guest vs Account Banner */}
               {!user && (
-                <div className="bg-[#0B0B0D] text-white p-4 flex items-center justify-between gap-3">
-                  <div className="space-y-0.5">
-                    <p className="text-xs font-semibold text-[#F2B529]">Checking out as Guest</p>
-                    <p className="text-[11px] text-white/75">
-                      Sign in with Google to sync order history and saved addresses across devices.
-                    </p>
+                <div className="bg-white border border-[#E5E3DD] p-3.5 flex items-center justify-between gap-3">
+                  <div className="text-xs text-[#52525B]">
+                    <strong className="text-[#111113]">Checking out as Guest.</strong> Sign in to
+                    sync orders, saved addresses &amp; cloud stock confirmation.
                   </div>
                   <button
                     type="button"
-                    onClick={() => void onSignIn()}
-                    className="px-3 py-2 bg-[#F2B529] text-[#000000] text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                    onClick={onSignIn}
+                    className="px-3 py-1.5 bg-[#111113] text-white text-[11px] font-semibold uppercase shrink-0 cursor-pointer"
                   >
                     Sign In
                   </button>
                 </div>
               )}
 
+              {/* Saved Address Picker */}
               {savedAddresses.length > 0 && (
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-[#111113] block">
-                    Use Saved Address
+                <div className="bg-white border border-[#E5E3DD] p-4 space-y-2">
+                  <label className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#71717A] block">
+                    Quick Fill Saved Address
                   </label>
                   <div className="flex flex-wrap gap-2">
                     {savedAddresses.map((addr) => (
@@ -451,74 +691,72 @@ export function CartCheckoutDrawer({
                         onClick={() => {
                           setCustomerName(addr.recipientName);
                           setCustomerPhone(addr.phone);
-                          setZoneId(addr.zoneId);
-                          setDeliveryAddress(`${addr.street}, ${addr.city}`);
+                          setDeliveryZoneId(addr.zoneId);
+                          setDeliveryAddress(addr.street);
+                          setDeliveryCity(addr.city);
                           setDeliveryLandmark(addr.landmark);
                         }}
-                        className="px-3 py-1.5 bg-white border border-[#E6E2D9] hover:border-[#111113] text-xs text-[#111113] cursor-pointer"
+                        className="px-3 py-1.5 border border-[#D4D2CC] hover:border-[#111113] text-xs font-medium bg-[#FAF9F6] cursor-pointer"
                       >
-                        {addr.label} ({addr.city})
+                        {addr.label}: {addr.city}
                       </button>
                     ))}
                   </div>
                 </div>
               )}
 
-              <div className="bg-white border border-[#E6E2D9] p-5 space-y-4">
-                <div className="space-y-1">
-                  <label htmlFor="chk-name" className="text-xs font-semibold text-[#111113] block">
-                    Recipient Full Name
-                  </label>
+              {/* Customer Details */}
+              <div className="bg-white border border-[#E5E3DD] p-4 space-y-3">
+                <h3 className="text-xs font-semibold uppercase tracking-[0.14em] text-[#111113]">
+                  1. Customer &amp; Delivery Details
+                </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <input
-                    id="chk-name"
-                    required
+                    type="text"
                     value={customerName}
                     onChange={(e) => setCustomerName(e.target.value)}
-                    placeholder="e.g. Chidinma Okafor"
-                    className="w-full bg-[#FAF9F6] border border-[#E6E2D9] px-3 py-2.5 text-sm text-[#111113]"
+                    placeholder="Full Name *"
+                    className="w-full border border-[#D4D2CC] px-3 py-2 text-sm"
                   />
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="space-y-1">
-                    <label htmlFor="chk-email" className="text-xs font-semibold text-[#111113] block">
-                      Email Address
-                    </label>
-                    <input
-                      id="chk-email"
-                      type="email"
-                      required
-                      value={customerEmail}
-                      onChange={(e) => setCustomerEmail(e.target.value)}
-                      placeholder="name@example.com"
-                      className="w-full bg-[#FAF9F6] border border-[#E6E2D9] px-3 py-2.5 text-sm text-[#111113]"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <label htmlFor="chk-phone" className="text-xs font-semibold text-[#111113] block">
-                      Phone / WhatsApp
-                    </label>
-                    <input
-                      id="chk-phone"
-                      type="tel"
-                      required
-                      value={customerPhone}
-                      onChange={(e) => setCustomerPhone(e.target.value)}
-                      placeholder="0803 000 0000"
-                      className="w-full bg-[#FAF9F6] border border-[#E6E2D9] px-3 py-2.5 text-sm text-[#111113]"
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-1">
-                  <label htmlFor="chk-zone" className="text-xs font-semibold text-[#111113] block">
-                    Delivery Zone
-                  </label>
+                  <input
+                    type="email"
+                    value={customerEmail}
+                    onChange={(e) => setCustomerEmail(e.target.value)}
+                    placeholder="Email Address *"
+                    className="w-full border border-[#D4D2CC] px-3 py-2 text-sm"
+                  />
+                  <input
+                    type="tel"
+                    value={customerPhone}
+                    onChange={(e) => setCustomerPhone(e.target.value)}
+                    placeholder="Phone Number (e.g. 08012345678) *"
+                    className="w-full border border-[#D4D2CC] px-3 py-2 text-sm"
+                  />
                   <select
-                    id="chk-zone"
-                    value={zoneId}
-                    onChange={(e) => setZoneId(e.target.value)}
-                    className="w-full bg-[#FAF9F6] border border-[#E6E2D9] px-3 py-2.5 text-sm text-[#111113]"
+                    value={deliveryState}
+                    onChange={(e) => setDeliveryState(e.target.value)}
+                    className="w-full border border-[#D4D2CC] px-3 py-2 text-sm bg-white"
+                  >
+                    {NIGERIAN_STATES.map((st) => (
+                      <option key={st} value={st}>
+                        {st}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="text"
+                    value={deliveryCity}
+                    onChange={(e) => setDeliveryCity(e.target.value)}
+                    placeholder="City / Area *"
+                    className="w-full border border-[#D4D2CC] px-3 py-2 text-sm"
+                  />
+                  <select
+                    value={deliveryZoneId}
+                    onChange={(e) => {
+                      setDeliveryZoneId(e.target.value);
+                      setServerCalc(null);
+                    }}
+                    className="w-full border border-[#D4D2CC] px-3 py-2 text-sm bg-white"
                   >
                     {deliveryZones.map((zone) => (
                       <option key={zone.id} value={zone.id}>
@@ -526,333 +764,248 @@ export function CartCheckoutDrawer({
                       </option>
                     ))}
                   </select>
-                  {activeZone && (
-                    <p className="text-[11px] text-[#52525B]">{activeZone.areas}</p>
+                </div>
+                <input
+                  type="text"
+                  value={deliveryAddress}
+                  onChange={(e) => setDeliveryAddress(e.target.value)}
+                  placeholder="House Number & Street Address *"
+                  className="w-full border border-[#D4D2CC] px-3 py-2 text-sm"
+                />
+                <input
+                  type="text"
+                  value={deliveryLandmark}
+                  onChange={(e) => setDeliveryLandmark(e.target.value)}
+                  placeholder="Nearest Landmark / Delivery Instructions (Optional)"
+                  className="w-full border border-[#D4D2CC] px-3 py-2 text-sm"
+                />
+              </div>
+
+              {/* Promo Code & Reseller Attribution */}
+              <div className="bg-white border border-[#E5E3DD] p-4 space-y-3">
+                <h3 className="text-xs font-semibold uppercase tracking-[0.14em] text-[#111113] flex items-center gap-1.5">
+                  <Tag className="w-3.5 h-3.5 text-[#8A5B06]" /> 2. Discount &amp; Reseller Code
+                </h3>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={promoInput}
+                    onChange={(e) => setPromoInput(e.target.value.toUpperCase())}
+                    placeholder="Promo code (e.g. GLITTARZ10)"
+                    className="flex-1 border border-[#D4D2CC] px-3 py-2 text-xs font-mono uppercase"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleApplyPromo}
+                    className="px-4 py-2 bg-[#111113] text-white text-xs font-semibold uppercase cursor-pointer"
+                  >
+                    Apply
+                  </button>
+                </div>
+                {promoFeedback && (
+                  <p className="text-xs font-medium text-[#8A5B06]">{promoFeedback}</p>
+                )}
+
+                <div className="pt-2 border-t border-[#F0EFEA] space-y-1.5">
+                  <label className="text-[11px] uppercase tracking-[0.1em] text-[#71717A] block">
+                    Reseller Referral Code (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={referralInput}
+                    onChange={(e) => setReferralInput(e.target.value.toUpperCase())}
+                    placeholder="Auto-filled from reseller link"
+                    className="w-full border border-[#D4D2CC] px-3 py-2 text-xs font-mono uppercase"
+                  />
+                  {verifiedReseller && !isSelfReferral && (
+                    <p className="text-xs text-[#15803D]">
+                      Verified reseller attribution: <strong>{verifiedReseller.code}</strong>
+                    </p>
                   )}
-                </div>
-
-                <div className="space-y-1">
-                  <label htmlFor="chk-address" className="text-xs font-semibold text-[#111113] block">
-                    Street Address &amp; Estate
-                  </label>
-                  <input
-                    id="chk-address"
-                    required
-                    value={deliveryAddress}
-                    onChange={(e) => setDeliveryAddress(e.target.value)}
-                    placeholder="14 Admiralty Way, Lekki Phase 1, Lagos"
-                    className="w-full bg-[#FAF9F6] border border-[#E6E2D9] px-3 py-2.5 text-sm text-[#111113]"
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <label htmlFor="chk-landmark" className="text-xs font-semibold text-[#111113] block">
-                    Nearest Landmark (Optional)
-                  </label>
-                  <input
-                    id="chk-landmark"
-                    value={deliveryLandmark}
-                    onChange={(e) => setDeliveryLandmark(e.target.value)}
-                    placeholder="Opposite Lennox Mall"
-                    className="w-full bg-[#FAF9F6] border border-[#E6E2D9] px-3 py-2.5 text-sm text-[#111113]"
-                  />
+                  {isSelfReferral && (
+                    <p className="text-xs text-[#B91C1C]">
+                      Self-referrals are not eligible for reseller commissions.
+                    </p>
+                  )}
                 </div>
               </div>
 
-              {checkoutError && (
-                <p className="text-xs text-red-700 bg-red-50 border border-red-200 p-3">
-                  {checkoutError}
+              {/* Paystack Payment Channel */}
+              <div className="bg-white border border-[#E5E3DD] p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-semibold uppercase tracking-[0.14em] text-[#111113] flex items-center gap-1.5">
+                    <CreditCard className="w-3.5 h-3.5 text-[#8A5B06]" /> 3. Paystack Naira Payment
+                  </h3>
+                  <span className="font-mono text-[11px] text-[#71717A]">
+                    {gatewayHealth.paystackLiveConfigured
+                      ? `Paystack ${gatewayHealth.paystackMode.toUpperCase()}`
+                      : 'Server QA Verification'}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2">
+                  {(['Card', 'Bank Transfer', 'USSD'] as PaymentMethod[]).map((method) => (
+                    <button
+                      key={method}
+                      type="button"
+                      onClick={() => setPaymentMethod(method)}
+                      className={`py-2.5 px-2 text-xs font-semibold border transition-colors cursor-pointer ${
+                        paymentMethod === method
+                          ? 'bg-[#111113] text-[#F2B529] border-[#111113]'
+                          : 'bg-white text-[#111113] border-[#D4D2CC] hover:border-[#111113]'
+                      }`}
+                    >
+                      {method}
+                    </button>
+                  ))}
+                </div>
+
+                <p className="text-[11px] text-[#52525B] flex items-center gap-1.5">
+                  <Lock className="w-3.5 h-3.5 text-[#15803D] shrink-0" />
+                  Totals are recalculated on the server and payment status is verified server-side.
                 </p>
-              )}
-            </form>
+              </div>
+            </div>
           )}
 
-          {/* STEP 3: PAYMENT GATEWAY VERIFICATION */}
-          {step === 'payment' && (
-            <div className="space-y-5">
-              <div className="bg-white border border-[#E6E2D9] p-5 space-y-4">
-                <div className="space-y-2">
-                  <span className="text-xs font-semibold text-[#111113] block">
-                    Select Nigeria Payment Gateway
-                  </span>
-                  <div className="grid grid-cols-2 gap-3">
-                    {(['Paystack', 'Flutterwave'] as PaymentGateway[]).map((gw) => (
-                      <button
-                        key={gw}
-                        type="button"
-                        onClick={() => setGateway(gw)}
-                        className={`py-3 px-4 border text-sm font-semibold transition-colors cursor-pointer ${
-                          gateway === gw
-                            ? 'bg-[#000000] text-[#F2B529] border-[#000000]'
-                            : 'bg-[#FAF9F6] text-[#111113] border-[#E6E2D9]'
-                        }`}
-                      >
-                        {gw}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="space-y-2">
-                  <span className="text-xs font-semibold text-[#111113] block">
-                    Payment Channel
-                  </span>
-                  <div className="grid grid-cols-3 gap-2">
-                    {(
-                      [
-                        { id: 'Card', icon: CreditCard },
-                        { id: 'Bank Transfer', icon: Landmark },
-                        { id: 'USSD', icon: Smartphone },
-                      ] as const
-                    ).map(({ id, icon: Icon }) => (
-                      <button
-                        key={id}
-                        type="button"
-                        onClick={() => setPaymentMethod(id)}
-                        className={`p-3 border text-xs font-medium flex flex-col items-center gap-1.5 transition-colors cursor-pointer ${
-                          paymentMethod === id
-                            ? 'bg-[#000000] text-[#F2B529] border-[#000000]'
-                            : 'bg-[#FAF9F6] text-[#111113] border-[#E6E2D9]'
-                        }`}
-                      >
-                        <Icon className="w-4 h-4" />
-                        <span>{id}</span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="bg-[#FAF9F6] border border-[#E6E2D9] p-3.5 text-xs text-[#52525B] flex items-start gap-2.5">
-                  <ShieldCheck className="w-4 h-4 text-[#8A5B06] shrink-0 mt-0.5" />
-                  <p>
-                    Payment confirmation is verified directly with {gateway} via server webhook and
-                    reference check—never via manual screenshots. Card details never touch The
-                    Marketplace servers.
+          {/* STEP 3: ORDER CONFIRMATION */}
+          {step === 'confirm' && completedOrder && (
+            <div className="bg-white border border-[#E5E3DD] p-6 space-y-5">
+              <div className="flex items-start gap-3">
+                {completedOrder.paymentStatus === 'Paid' ? (
+                  <CheckCircle2 className="w-7 h-7 text-[#15803D] shrink-0" />
+                ) : (
+                  <AlertCircle className="w-7 h-7 text-[#B91C1C] shrink-0" />
+                )}
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#8A5B06]">
+                    {completedOrder.paymentStatus === 'Paid'
+                      ? 'Payment Verified & Order Confirmed'
+                      : 'Payment Failed — Order Saved as Pending'}
+                  </p>
+                  <h3 className="font-display text-3xl font-bold text-[#111113] mt-1">
+                    {completedOrder.orderNumber}
+                  </h3>
+                  <p className="text-xs text-[#52525B] mt-1">
+                    Paystack Ref: <span className="font-mono">{completedOrder.paymentReference}</span>
                   </p>
                 </div>
               </div>
 
-              <div className="bg-white border border-[#E6E2D9] p-4 space-y-2 text-xs text-[#52525B]">
-                <p className="font-semibold text-[#111113]">Delivering to</p>
-                <p>
-                  {customerName} &middot; {customerPhone}
-                </p>
-                <p>
-                  {deliveryAddress}
-                  {deliveryLandmark ? ` (${deliveryLandmark})` : ''}
-                </p>
-                <p>
-                  Zone: <span className="text-[#111113] font-medium">{activeZone?.name}</span> (
-                  {activeZone?.eta})
-                </p>
+              <div className="border-t border-b border-[#E5E3DD] py-4 space-y-2 text-xs">
+                <div className="flex justify-between">
+                  <span className="text-[#71717A]">Status</span>
+                  <span className="font-semibold text-[#111113]">{completedOrder.status}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[#71717A]">Payment Verification</span>
+                  <span className="font-mono text-[#111113]">
+                    {completedOrder.paymentStatus} ({completedOrder.paymentMethod})
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[#71717A]">Delivery Zone</span>
+                  <span className="text-[#111113]">{completedOrder.deliveryZoneName}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[#71717A]">Total Charged</span>
+                  <span className="font-mono font-bold text-[#111113]">
+                    {formatNaira(completedOrder.total)}
+                  </span>
+                </div>
               </div>
 
-              {checkoutError && (
-                <p className="text-xs text-red-700 bg-red-50 border border-red-200 p-3">
-                  {checkoutError}
-                </p>
-              )}
+              <p className="text-xs text-[#52525B] leading-relaxed">
+                Keep your order number <strong className="font-mono text-[#111113]">{completedOrder.orderNumber}</strong>{' '}
+                to track dispatch progress in the Orders section anytime.
+              </p>
 
-              <div className="space-y-2.5">
-                <button
-                  type="button"
-                  disabled={submitting}
-                  onClick={() => void processGatewayVerification(false)}
-                  className="w-full py-3.5 px-5 bg-[#000000] text-[#F2B529] text-sm font-semibold hover:bg-[#1D1D21] disabled:opacity-50 cursor-pointer"
-                >
-                  {submitting
-                    ? 'Verifying with Gateway...'
-                    : `Pay ${formatNaira(total)} via ${gateway} (${paymentMethod})`}
-                </button>
-                <button
-                  type="button"
-                  disabled={submitting}
-                  onClick={() => void processGatewayVerification(true)}
-                  className="w-full py-2.5 px-4 border border-[#E6E2D9] bg-white text-xs font-medium text-[#52525B] hover:text-[#111113] hover:border-[#111113] disabled:opacity-50 cursor-pointer"
-                >
-                  Test Failed Payment Flow (Handover QA Verification)
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* STEP 4: RESULT */}
-          {step === 'result' && completedOrder && (
-            <div className="space-y-5">
-              {completedOrder.paymentStatus === 'Paid' ? (
-                <div className="bg-white border border-[#E6E2D9] p-6 space-y-4">
-                  <div className="flex items-center gap-3">
-                    <CheckCircle2 className="w-7 h-7 text-emerald-700 shrink-0" />
-                    <div>
-                      <h3 className="font-display text-2xl font-bold text-[#111113]">
-                        Payment Verified &amp; Order Confirmed
-                      </h3>
-                      <p className="text-xs text-[#52525B]">
-                        Reference: <span className="font-mono">{completedOrder.paymentReference}</span>
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="bg-[#FAF9F6] border border-[#E6E2D9] p-4 space-y-2 text-xs">
-                    <div className="flex justify-between">
-                      <span className="text-[#52525B]">Order Number</span>
-                      <span className="font-mono font-bold text-[#111113]">
-                        {completedOrder.orderNumber}
-                      </span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-[#52525B]">Payment Status</span>
-                      <span className="font-semibold text-emerald-800">
-                        Paid ({completedOrder.paymentGateway} · {completedOrder.paymentMethod})
-                      </span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-[#52525B]">Delivery Zone</span>
-                      <span className="text-[#111113]">{completedOrder.deliveryZoneName}</span>
-                    </div>
-                    <div className="flex justify-between pt-2 border-t border-[#E6E2D9]">
-                      <span className="font-semibold text-[#111113]">Total Paid</span>
-                      <span className="font-mono font-bold text-[#111113] tabular-nums">
-                        {formatNaira(completedOrder.total)}
-                      </span>
-                    </div>
-                  </div>
-
-                  {completedOrder.isLocalGuest && (
-                    <p className="text-xs text-[#52525B]">
-                      Saved in your browser for guest tracking. Sign in with Google anytime to save
-                      future orders to your cloud account.
-                    </p>
-                  )}
-
-                  <div className="flex flex-col sm:flex-row gap-2.5 pt-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const num = completedOrder.orderNumber;
-                        resetAndClose();
-                        onTrackOrder(num);
-                      }}
-                      className="flex-1 py-2.5 px-4 bg-[#000000] text-[#F2B529] text-xs font-semibold cursor-pointer"
-                    >
-                      Track Order Status
-                    </button>
-                    <a
-                      href={buildWhatsAppUrl(
-                        `Hello Glittarz Support, I just placed order ${completedOrder.orderNumber} (${formatNaira(completedOrder.total)}).`,
-                      )}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center justify-center gap-1.5 py-2.5 px-4 border border-[#E6E2D9] text-xs font-medium text-[#111113] hover:border-[#111113]"
-                    >
-                      <MessageCircle className="w-3.5 h-3.5 text-[#8A5B06]" />
-                      WhatsApp Order Desk
-                    </a>
-                  </div>
-                </div>
-              ) : (
-                <div className="bg-white border border-red-200 p-6 space-y-4">
-                  <div className="flex items-start gap-3">
-                    <AlertCircle className="w-7 h-7 text-red-700 shrink-0" />
-                    <div>
-                      <h3 className="font-display text-2xl font-bold text-[#111113]">
-                        Payment Not Completed
-                      </h3>
-                      <p className="text-xs text-[#52525B]">
-                        Order <span className="font-mono font-semibold">{completedOrder.orderNumber}</span>{' '}
-                        was logged with payment status <span className="font-semibold text-red-700">Failed</span>.
-                        Your bag items have been preserved so you can retry with another channel.
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => setStep('payment')}
-                      className="flex-1 py-2.5 px-4 bg-[#000000] text-[#F2B529] text-xs font-semibold cursor-pointer"
-                    >
-                      Retry Payment
-                    </button>
-                    <a
-                      href={buildWhatsAppUrl(
-                        `Hello Glittarz Support, my payment failed on order ${completedOrder.orderNumber} (${completedOrder.paymentGateway}). Please assist.`,
-                      )}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="py-2.5 px-4 border border-[#E6E2D9] text-xs font-medium text-[#111113]"
-                    >
-                      Contact Support
-                    </a>
-                  </div>
-                </div>
-              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setStep('cart');
+                  setCompletedOrder(null);
+                  onClose();
+                }}
+                className="w-full py-3 bg-[#111113] text-white text-xs font-semibold uppercase tracking-[0.12em] cursor-pointer"
+              >
+                Done
+              </button>
             </div>
           )}
         </div>
 
-        {/* Drawer Footer Totals & Action */}
-        {items.length > 0 && step !== 'result' && (
-          <div className="bg-white border-t border-[#E6E2D9] p-6 space-y-4">
+        {/* Sticky Footer Summary */}
+        {step !== 'confirm' && items.length > 0 && (
+          <div className="bg-white border-t border-[#E5E3DD] p-5 space-y-3">
             <div className="space-y-1.5 text-xs">
               <div className="flex justify-between text-[#52525B]">
                 <span>Subtotal</span>
-                <span className="font-mono tabular-nums text-[#111113]">{formatNaira(subtotal)}</span>
+                <span className="font-mono font-medium text-[#111113] tabular-nums">
+                  {formatNaira(displayedSubtotal)}
+                </span>
               </div>
               <div className="flex justify-between text-[#52525B]">
                 <span>Delivery ({activeZone?.name || 'Zone'})</span>
-                <span className="font-mono tabular-nums text-[#111113]">
-                  {formatNaira(deliveryFee)}
+                <span className="font-mono font-medium text-[#111113] tabular-nums">
+                  {formatNaira(displayedDeliveryFee)}
                 </span>
               </div>
-              {discountAmount > 0 && (
-                <div className="flex justify-between text-emerald-800">
-                  <span>Promo ({appliedPromo?.code})</span>
-                  <span className="font-mono tabular-nums">-{formatNaira(discountAmount)}</span>
+              {displayedDiscount > 0 && (
+                <div className="flex justify-between text-[#15803D]">
+                  <span>Discount ({appliedPromo?.code || serverCalc?.promoCode})</span>
+                  <span className="font-mono font-semibold tabular-nums">
+                    -{formatNaira(displayedDiscount)}
+                  </span>
                 </div>
               )}
-              <div className="flex justify-between pt-2.5 border-t border-[#E6E2D9] text-sm font-bold text-[#111113]">
-                <span>Total Payable</span>
-                <span className="font-mono tabular-nums text-base">{formatNaira(total)}</span>
+              <div className="flex justify-between text-sm font-bold text-[#111113] pt-2 border-t border-[#E5E3DD]">
+                <span>Total (NGN)</span>
+                <span className="font-mono text-base tabular-nums">{formatNaira(displayedTotal)}</span>
               </div>
             </div>
 
-            {step === 'bag' && (
-              <button
-                type="button"
-                onClick={() => setStep('details')}
-                className="w-full py-3.5 bg-[#000000] text-[#F2B529] text-sm font-semibold hover:bg-[#1D1D21] transition-colors cursor-pointer"
-              >
-                Proceed to Checkout
-              </button>
-            )}
-
-            {step === 'details' && (
-              <div className="flex gap-3">
+            {step === 'cart' ? (
+              <div className="grid grid-cols-2 gap-2.5">
                 <button
                   type="button"
-                  onClick={() => setStep('bag')}
-                  className="px-4 py-3 border border-[#E6E2D9] text-xs font-semibold text-[#111113] cursor-pointer"
+                  onClick={onClose}
+                  className="py-3 border border-[#111113] text-xs font-semibold uppercase tracking-[0.1em] hover:bg-[#F2F0EB] cursor-pointer"
                 >
-                  Back
+                  Continue Shopping
                 </button>
                 <button
-                  type="submit"
-                  form="checkout-details-form"
-                  className="flex-1 py-3 bg-[#000000] text-[#F2B529] text-sm font-semibold hover:bg-[#1D1D21] cursor-pointer"
+                  type="button"
+                  onClick={proceedToCheckout}
+                  className="py-3 bg-[#F2B529] text-[#000000] text-xs font-semibold uppercase tracking-[0.1em] hover:bg-[#DFBA6B] cursor-pointer"
                 >
-                  Continue to Payment
+                  Proceed to Checkout
                 </button>
               </div>
-            )}
-
-            {step === 'payment' && (
-              <button
-                type="button"
-                onClick={() => setStep('details')}
-                className="w-full py-2 text-xs font-medium text-[#52525B] hover:text-[#111113] cursor-pointer"
-              >
-                &larr; Edit Delivery Address
-              </button>
+            ) : (
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  disabled={processing}
+                  onClick={() => handlePlaceOrder('success')}
+                  className="w-full py-3 bg-[#F2B529] text-[#000000] text-xs font-bold uppercase tracking-[0.12em] hover:bg-[#DFBA6B] disabled:opacity-50 flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <ShieldCheck className="w-4 h-4" />
+                  {processing
+                    ? 'Verifying & Confirming...'
+                    : `Pay ${formatNaira(displayedTotal)} with Paystack`}
+                </button>
+                {!gatewayHealth.paystackLiveConfigured && (
+                  <button
+                    type="button"
+                    disabled={processing}
+                    onClick={() => handlePlaceOrder('failed')}
+                    className="w-full py-2 border border-[#D4D2CC] text-[11px] font-medium text-[#52525B] hover:border-[#B91C1C] hover:text-[#B91C1C] cursor-pointer"
+                  >
+                    QA Test: Simulate Failed Paystack Payment
+                  </button>
+                )}
+              </div>
             )}
           </div>
         )}

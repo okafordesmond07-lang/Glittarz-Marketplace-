@@ -2,26 +2,29 @@
   "entities": {
     "Category": {
       "title": "Category",
-      "description": "Editable marketplace product category with subcategories.",
+      "description": "Marketplace category with optional uploaded image, featured flag, and subcategories.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
         "name": { "type": "string", "minLength": 2, "maxLength": 80 },
         "slug": { "type": "string", "minLength": 2, "maxLength": 80, "pattern": "^[a-z0-9-]+$" },
         "description": { "type": "string", "maxLength": 240 },
-        "subcategories": { "type": "array", "description": "Bounded list of up to 12 subcategory labels." },
+        "image": { "type": "string", "maxLength": 200000 },
+        "subcategories": { "type": "array", "description": "Up to 16 subcategory names." },
+        "featured": { "type": "boolean" },
         "sortOrder": { "type": "number" },
         "active": { "type": "boolean" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "name", "slug", "description", "subcategories", "sortOrder", "active", "updatedAt"]
+      "required": ["id", "name", "slug", "description", "image", "subcategories", "featured", "sortOrder", "active", "updatedAt"]
     },
     "Vendor": {
       "title": "Vendor",
-      "description": "Verified marketplace partner vendor with storefront profile and admin visibility control.",
+      "description": "Multi-vendor supplier profile managed by vendor owner and Glittarz admins.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "name": { "type": "string", "minLength": 2, "maxLength": 100 },
         "slug": { "type": "string", "minLength": 2, "maxLength": 80, "pattern": "^[a-z0-9-]+$" },
         "tagline": { "type": "string", "maxLength": 140 },
@@ -29,42 +32,91 @@
         "location": { "type": "string", "maxLength": 80 },
         "monogram": { "type": "string", "minLength": 1, "maxLength": 4 },
         "fulfilmentWindow": { "type": "string", "maxLength": 60 },
+        "commissionPercent": { "type": "number" },
+        "status": { "type": "string", "enum": ["pending", "active", "suspended"] },
         "agreementSigned": { "type": "boolean" },
         "verified": { "type": "boolean" },
         "active": { "type": "boolean" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "name", "slug", "tagline", "description", "location", "monogram", "fulfilmentWindow", "agreementSigned", "verified", "active", "updatedAt"]
+      "required": ["id", "ownerUid", "name", "slug", "tagline", "description", "location", "monogram", "fulfilmentWindow", "commissionPercent", "status", "agreementSigned", "verified", "active", "updatedAt"]
+    },
+    "Reseller": {
+      "title": "Reseller",
+      "description": "Reseller profile supporting Model A (Commission) and Model B (Price Margin).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "email": { "type": "string", "minLength": 5, "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "referralCode": { "type": "string", "minLength": 4, "maxLength": 24, "pattern": "^[A-Z0-9_-]+$" },
+        "model": { "type": "string", "enum": ["commission", "margin"] },
+        "bankDetails": { "type": "string", "maxLength": 200 },
+        "status": { "type": "string", "enum": ["active", "suspended"] },
+        "totalEarned": { "type": "number" },
+        "pendingBalance": { "type": "number" },
+        "paidOutTotal": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "displayName", "email", "phone", "referralCode", "model", "bankDetails", "status", "totalEarned", "pendingBalance", "paidOutTotal", "createdAt", "updatedAt"]
+    },
+    "ResellerCode": {
+      "title": "ResellerCode",
+      "description": "PII-free referral code lookup mapping for storefront attribution.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 4, "maxLength": 24, "pattern": "^[A-Z0-9_-]+$" },
+        "resellerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "model": { "type": "string", "enum": ["commission", "margin"] },
+        "active": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "resellerId", "ownerUid", "model", "active", "updatedAt"]
     },
     "Product": {
       "title": "Product",
-      "description": "Vendor-supplied marketplace product with Naira retail pricing, marketplace markup, stock, and variations.",
+      "description": "Multi-vendor product with configurable variations, specifications, approval status, and reseller margin rules.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
         "slug": { "type": "string", "minLength": 2, "maxLength": 100, "pattern": "^[a-z0-9-]+$" },
         "sku": { "type": "string", "minLength": 2, "maxLength": 40 },
-        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "brand": { "type": "string", "maxLength": 80 },
         "categoryId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
         "subcategory": { "type": "string", "maxLength": 80 },
         "vendorId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
-        "description": { "type": "string", "minLength": 5, "maxLength": 1200 },
+        "vendorName": { "type": "string", "maxLength": 100 },
+        "vendorOwnerUid": { "type": "string", "maxLength": 128 },
+        "description": { "type": "string", "minLength": 5, "maxLength": 2000 },
         "vendorBasePrice": { "type": "number" },
         "markupPercent": { "type": "number" },
         "price": { "type": "number" },
         "compareAtPrice": { "type": "number" },
+        "resellerCommissionPercent": { "type": "number" },
+        "resellerApprovedPrice": { "type": "number" },
         "stock": { "type": "number" },
-        "images": { "type": "array", "description": "Up to 6 image paths or compressed data URIs." },
-        "sizes": { "type": "array", "description": "Up to 10 size options." },
-        "colours": { "type": "array", "description": "Up to 10 colour options." },
-        "models": { "type": "array", "description": "Up to 10 model options." },
+        "lowStockThreshold": { "type": "number" },
+        "images": { "type": "array", "description": "Up to 6 images." },
+        "variants": { "type": "array", "description": "Up to 20 variation objects with SKU, stock, price adjustment." },
+        "specs": { "type": "array", "description": "Up to 16 key/value specifications." },
+        "weightKg": { "type": "number" },
+        "dimensions": { "type": "string", "maxLength": 80 },
         "featured": { "type": "boolean" },
-        "status": { "type": "string", "enum": ["published", "draft", "archived"] },
+        "trending": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["Draft", "Pending Approval", "Approved", "Rejected", "Archived"] },
+        "rejectionReason": { "type": "string", "maxLength": 300 },
+        "averageRating": { "type": "number" },
+        "reviewCount": { "type": "number" },
         "youtubeUrl": { "type": "string", "maxLength": 240 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "slug", "sku", "name", "categoryId", "subcategory", "vendorId", "description", "vendorBasePrice", "markupPercent", "price", "stock", "images", "sizes", "colours", "models", "featured", "status", "createdAt", "updatedAt"]
+      "required": ["id", "slug", "sku", "name", "brand", "categoryId", "subcategory", "vendorId", "vendorName", "vendorOwnerUid", "description", "vendorBasePrice", "markupPercent", "price", "compareAtPrice", "resellerCommissionPercent", "resellerApprovedPrice", "stock", "lowStockThreshold", "images", "variants", "specs", "weightKg", "dimensions", "featured", "trending", "status", "rejectionReason", "averageRating", "reviewCount", "youtubeUrl", "createdAt", "updatedAt"]
     },
     "DeliveryZone": {
       "title": "DeliveryZone",
@@ -84,7 +136,7 @@
     },
     "Promotion": {
       "title": "Promotion",
-      "description": "Discount codes and editable storefront campaign banners.",
+      "description": "Discount codes and editable storefront promotional banners.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
@@ -139,13 +191,13 @@
     },
     "StaffMember": {
       "title": "StaffMember",
-      "description": "Role-based staff access document (Owner, Manager, Order Officer, Content Officer).",
+      "description": "Role-based access control record.",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "email": { "type": "string", "minLength": 5, "maxLength": 120 },
         "displayName": { "type": "string", "minLength": 2, "maxLength": 100 },
-        "role": { "type": "string", "enum": ["owner", "manager", "order_officer", "content_officer"] },
+        "role": { "type": "string", "enum": ["super_admin", "manager", "product_manager", "order_officer", "vendor", "reseller", "customer"] },
         "active": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -154,7 +206,7 @@
     },
     "Order": {
       "title": "Order",
-      "description": "Full customer order with Naira totals, payment gateway status, delivery zone, and refund audit fields.",
+      "description": "Server-calculated customer order with Paystack verification, vendor attribution, reseller tracking, and timeline.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
@@ -165,35 +217,44 @@
         "customerPhone": { "type": "string", "minLength": 7, "maxLength": 30 },
         "deliveryZoneId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
         "deliveryZoneName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "deliveryState": { "type": "string", "maxLength": 60 },
+        "deliveryCity": { "type": "string", "maxLength": 80 },
         "deliveryAddress": { "type": "string", "minLength": 4, "maxLength": 260 },
         "deliveryLandmark": { "type": "string", "maxLength": 160 },
-        "items": { "type": "array", "description": "Bounded cart snapshot of up to 30 line items." },
+        "items": { "type": "array", "description": "Up to 30 verified line items with vendor attribution." },
+        "vendorIds": { "type": "array", "description": "Bounded list of vendor IDs included in this order." },
+        "vendorOwnerUids": { "type": "array", "description": "Bounded list of vendor owner UIDs for secure vendor order visibility." },
         "subtotal": { "type": "number" },
         "deliveryFee": { "type": "number" },
         "discountAmount": { "type": "number" },
         "promoCode": { "type": "string", "maxLength": 32 },
         "total": { "type": "number" },
-        "paymentGateway": { "type": "string", "enum": ["Paystack", "Flutterwave"] },
+        "resellerCode": { "type": "string", "maxLength": 24 },
+        "resellerId": { "type": "string", "maxLength": 128 },
+        "resellerCommissionAmount": { "type": "number" },
+        "paymentGateway": { "type": "string", "enum": ["Paystack"] },
         "paymentMethod": { "type": "string", "enum": ["Card", "Bank Transfer", "USSD"] },
         "paymentReference": { "type": "string", "minLength": 4, "maxLength": 80 },
+        "paymentVerificationSource": { "type": "string", "maxLength": 40 },
         "paymentStatus": { "type": "string", "enum": ["Pending", "Paid", "Failed", "Refunded"] },
-        "status": { "type": "string", "enum": ["Pending", "Confirmed", "Processing", "In Transit", "Delivered", "Cancelled", "Refunded"] },
+        "status": { "type": "string", "enum": ["Pending Payment", "Paid", "Processing", "Ready for Dispatch", "Shipped", "Delivered", "Cancelled", "Refund Requested", "Refunded"] },
+        "timeline": { "type": "array", "description": "Up to 25 chronological order status entries." },
         "refundNote": { "type": "string", "maxLength": 300 },
         "refundApprovedBy": { "type": "string", "maxLength": 120 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "orderNumber", "customerUid", "customerName", "customerEmail", "customerPhone", "deliveryZoneId", "deliveryZoneName", "deliveryAddress", "deliveryLandmark", "items", "subtotal", "deliveryFee", "discountAmount", "promoCode", "total", "paymentGateway", "paymentMethod", "paymentReference", "paymentStatus", "status", "refundNote", "refundApprovedBy", "createdAt", "updatedAt"]
+      "required": ["id", "orderNumber", "customerUid", "customerName", "customerEmail", "customerPhone", "deliveryZoneId", "deliveryZoneName", "deliveryState", "deliveryCity", "deliveryAddress", "deliveryLandmark", "items", "vendorIds", "vendorOwnerUids", "subtotal", "deliveryFee", "discountAmount", "promoCode", "total", "resellerCode", "resellerId", "resellerCommissionAmount", "paymentGateway", "paymentMethod", "paymentReference", "paymentVerificationSource", "paymentStatus", "status", "timeline", "refundNote", "refundApprovedBy", "createdAt", "updatedAt"]
     },
     "OrderTracking": {
       "title": "OrderTracking",
-      "description": "PII-free public order tracking status document keyed by orderNumber.",
+      "description": "PII-free public order tracking record keyed by orderNumber.",
       "type": "object",
       "properties": {
         "orderNumber": { "type": "string", "minLength": 6, "maxLength": 32, "pattern": "^GLM-[0-9]{4}-[A-Z0-9]{4,8}$" },
         "orderId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
         "customerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "status": { "type": "string", "enum": ["Pending", "Confirmed", "Processing", "In Transit", "Delivered", "Cancelled", "Refunded"] },
+        "status": { "type": "string", "enum": ["Pending Payment", "Paid", "Processing", "Ready for Dispatch", "Shipped", "Delivered", "Cancelled", "Refund Requested", "Refunded"] },
         "paymentStatus": { "type": "string", "enum": ["Pending", "Paid", "Failed", "Refunded"] },
         "deliveryZoneName": { "type": "string", "minLength": 2, "maxLength": 100 },
         "deliveryEta": { "type": "string", "maxLength": 60 },
@@ -204,9 +265,133 @@
       },
       "required": ["orderNumber", "orderId", "customerUid", "status", "paymentStatus", "deliveryZoneName", "deliveryEta", "itemCount", "total", "createdAt", "updatedAt"]
     },
+    "ProductReview": {
+      "title": "ProductReview",
+      "description": "Customer product review and 1-5 star rating.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "productId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "rating": { "type": "number" },
+        "comment": { "type": "string", "minLength": 3, "maxLength": 600 },
+        "approved": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "productId", "userId", "authorName", "rating", "comment", "approved", "createdAt", "updatedAt"]
+    },
+    "Wishlist": {
+      "title": "Wishlist",
+      "description": "Customer saved product IDs.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "productIds": { "type": "array", "description": "Up to 100 saved product IDs." },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "productIds", "updatedAt"]
+    },
+    "Cart": {
+      "title": "Cart",
+      "description": "Persistent shopping cart for logged-in customers.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "items": { "type": "array", "description": "Up to 30 cart items." },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "items", "updatedAt"]
+    },
+    "Commission": {
+      "title": "Commission",
+      "description": "Reseller commission ledger keyed by orderId to prevent duplicate attribution.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "orderId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "orderNumber": { "type": "string", "minLength": 6, "maxLength": 32 },
+        "resellerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "resellerOwnerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "customerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "referralCode": { "type": "string", "minLength": 4, "maxLength": 24 },
+        "model": { "type": "string", "enum": ["commission", "margin"] },
+        "orderTotal": { "type": "number" },
+        "commissionAmount": { "type": "number" },
+        "status": { "type": "string", "enum": ["pending", "approved", "paid", "rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "orderId", "orderNumber", "resellerId", "resellerOwnerUid", "customerUid", "referralCode", "model", "orderTotal", "commissionAmount", "status", "createdAt", "updatedAt"]
+    },
+    "Payout": {
+      "title": "Payout",
+      "description": "Reseller and vendor payout requests and disbursements.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "payeeUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "payeeType": { "type": "string", "enum": ["reseller", "vendor"] },
+        "payeeName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "amount": { "type": "number" },
+        "bankDetails": { "type": "string", "maxLength": 200 },
+        "status": { "type": "string", "enum": ["pending", "approved", "paid", "rejected"] },
+        "note": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "payeeUid", "payeeType", "payeeName", "amount", "bankDetails", "status", "note", "createdAt", "updatedAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "User-scoped order and marketplace status notifications.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "recipientUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "body": { "type": "string", "minLength": 2, "maxLength": 360 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "recipientUid", "title", "body", "read", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable administrative and transaction audit trail.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 120 },
+        "action": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "entityType": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "entityId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "summary": { "type": "string", "minLength": 2, "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actorUid", "actorEmail", "action", "entityType", "entityId", "summary", "createdAt"]
+    },
+    "MarketplaceSettings": {
+      "title": "MarketplaceSettings",
+      "description": "Storefront configuration settings controlled by Super Admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "storeName": { "type": "string", "maxLength": 100 },
+        "supportWhatsApp": { "type": "string", "maxLength": 30 },
+        "supportEmail": { "type": "string", "maxLength": 120 },
+        "defaultResellerCommissionPercent": { "type": "number" },
+        "allowGuestCheckout": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "storeName", "supportWhatsApp", "supportEmail", "defaultResellerCommissionPercent", "allowGuestCheckout", "updatedAt"]
+    },
     "SystemSentinel": {
       "title": "SystemSentinel",
-      "description": "Tracks one-time catalog seed completion so seeding never repeats.",
+      "description": "One-time launch setup sentinel.",
       "type": "object",
       "properties": {
         "seeded": { "type": "boolean" },
@@ -217,49 +402,26 @@
     }
   },
   "firestore": {
-    "/categories/{categoryId}": {
-      "schema": { "$ref": "#/entities/Category" },
-      "description": "Launch marketplace categories and subcategories."
-    },
-    "/vendors/{vendorId}": {
-      "schema": { "$ref": "#/entities/Vendor" },
-      "description": "Partner vendors with storefront profiles and admin visibility toggle."
-    },
-    "/products/{productId}": {
-      "schema": { "$ref": "#/entities/Product" },
-      "description": "Vendor-managed products with marketplace markup and Naira pricing."
-    },
-    "/deliveryZones/{zoneId}": {
-      "schema": { "$ref": "#/entities/DeliveryZone" },
-      "description": "Nigerian launch delivery zones and flat delivery fees."
-    },
-    "/promotions/{promoId}": {
-      "schema": { "$ref": "#/entities/Promotion" },
-      "description": "Discount codes and editable storefront campaign banners."
-    },
-    "/users/{userId}": {
-      "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "Customer profile PII isolated strictly to the account owner and staff."
-    },
-    "/users/{userId}/addresses/{addressId}": {
-      "schema": { "$ref": "#/entities/SavedAddress" },
-      "description": "Customer saved delivery addresses gated by parent user document."
-    },
-    "/staff/{staffUid}": {
-      "schema": { "$ref": "#/entities/StaffMember" },
-      "description": "Role-based admin dashboard access control list."
-    },
-    "/orders/{orderId}": {
-      "schema": { "$ref": "#/entities/Order" },
-      "description": "Customer order records with PII isolated to order owner and authorized staff."
-    },
-    "/orderTracking/{orderNumber}": {
-      "schema": { "$ref": "#/entities/OrderTracking" },
-      "description": "PII-free order tracking records readable only by exact order number lookup."
-    },
-    "/meta/{docId}": {
-      "schema": { "$ref": "#/entities/SystemSentinel" },
-      "description": "One-time seeding status sentinel."
-    }
+    "/categories/{categoryId}": { "schema": { "$ref": "#/entities/Category" }, "description": "12 launch categories and subcategories." },
+    "/vendors/{vendorId}": { "schema": { "$ref": "#/entities/Vendor" }, "description": "Partner vendors and storefront profiles." },
+    "/resellers/{resellerId}": { "schema": { "$ref": "#/entities/Reseller" }, "description": "Reseller accounts and earnings." },
+    "/resellerCodes/{code}": { "schema": { "$ref": "#/entities/ResellerCode" }, "description": "PII-free referral code lookups." },
+    "/products/{productId}": { "schema": { "$ref": "#/entities/Product" }, "description": "Multi-vendor catalogue with variations and approval workflow." },
+    "/deliveryZones/{zoneId}": { "schema": { "$ref": "#/entities/DeliveryZone" }, "description": "Nigerian flat-fee delivery zones." },
+    "/promotions/{promoId}": { "schema": { "$ref": "#/entities/Promotion" }, "description": "Discount codes and homepage campaign banners." },
+    "/users/{userId}": { "schema": { "$ref": "#/entities/UserProfile" }, "description": "PII-isolated customer profiles." },
+    "/users/{userId}/addresses/{addressId}": { "schema": { "$ref": "#/entities/SavedAddress" }, "description": "Saved customer delivery addresses." },
+    "/staff/{staffUid}": { "schema": { "$ref": "#/entities/StaffMember" }, "description": "RBAC staff role directory." },
+    "/orders/{orderId}": { "schema": { "$ref": "#/entities/Order" }, "description": "Customer orders with vendor attribution and timeline." },
+    "/orderTracking/{orderNumber}": { "schema": { "$ref": "#/entities/OrderTracking" }, "description": "PII-free order tracking records." },
+    "/reviews/{reviewId}": { "schema": { "$ref": "#/entities/ProductReview" }, "description": "Customer product reviews and ratings." },
+    "/wishlists/{userId}": { "schema": { "$ref": "#/entities/Wishlist" }, "description": "Customer wishlists." },
+    "/carts/{userId}": { "schema": { "$ref": "#/entities/Cart" }, "description": "Logged-in customer carts." },
+    "/commissions/{commissionId}": { "schema": { "$ref": "#/entities/Commission" }, "description": "Anti-duplicate reseller commission ledger." },
+    "/payouts/{payoutId}": { "schema": { "$ref": "#/entities/Payout" }, "description": "Reseller and vendor payout requests." },
+    "/notifications/{notificationId}": { "schema": { "$ref": "#/entities/Notification" }, "description": "User order and workflow notifications." },
+    "/auditLogs/{logId}": { "schema": { "$ref": "#/entities/AuditLog" }, "description": "Immutable operational audit logs." },
+    "/settings/{docId}": { "schema": { "$ref": "#/entities/MarketplaceSettings" }, "description": "Storefront configuration settings." },
+    "/meta/{docId}": { "schema": { "$ref": "#/entities/SystemSentinel" }, "description": "Launch seeding sentinel." }
   }
 }

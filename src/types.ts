@@ -1,28 +1,62 @@
-export type ProductStatus = 'published' | 'draft' | 'archived';
+export type StaffRole =
+  | 'super_admin'
+  | 'manager'
+  | 'product_manager'
+  | 'order_officer'
+  | 'vendor'
+  | 'reseller'
+  | 'customer';
+
+export type ProductStatus =
+  | 'Draft'
+  | 'Pending Approval'
+  | 'Approved'
+  | 'Rejected'
+  | 'Archived';
+
+export type VendorStatus = 'pending' | 'active' | 'suspended';
+
+export type ResellerModel = 'commission' | 'margin';
+
+export type ResellerStatus = 'active' | 'suspended';
 
 export type OrderStatus =
-  | 'Pending'
-  | 'Confirmed'
+  | 'Pending Payment'
+  | 'Paid'
   | 'Processing'
-  | 'In Transit'
+  | 'Ready for Dispatch'
+  | 'Shipped'
   | 'Delivered'
   | 'Cancelled'
+  | 'Refund Requested'
   | 'Refunded';
 
 export type PaymentStatus = 'Pending' | 'Paid' | 'Failed' | 'Refunded';
 
-export type PaymentGateway = 'Paystack' | 'Flutterwave';
-
 export type PaymentMethod = 'Card' | 'Bank Transfer' | 'USSD';
 
-export type StaffRole = 'owner' | 'manager' | 'order_officer' | 'content_officer';
+export type CommissionStatus = 'pending' | 'approved' | 'paid' | 'rejected';
+
+export type PayoutStatus = 'pending' | 'approved' | 'paid' | 'rejected';
+
+export type ViewRoute =
+  | 'home'
+  | 'shop'
+  | 'product'
+  | 'vendors'
+  | 'resellers'
+  | 'orders'
+  | 'help'
+  | 'admin';
 
 export interface Category {
   id: string;
   name: string;
   slug: string;
   description: string;
+  image: string;
   subcategories: string[];
+  featured: boolean;
   sortOrder: number;
   active: boolean;
   updatedAt?: unknown;
@@ -30,6 +64,7 @@ export interface Category {
 
 export interface Vendor {
   id: string;
+  ownerUid: string;
   name: string;
   slug: string;
   tagline: string;
@@ -37,10 +72,54 @@ export interface Vendor {
   location: string;
   monogram: string;
   fulfilmentWindow: string;
+  commissionPercent: number;
+  status: VendorStatus;
   agreementSigned: boolean;
   verified: boolean;
   active: boolean;
   updatedAt?: unknown;
+}
+
+export interface Reseller {
+  id: string;
+  ownerUid: string;
+  displayName: string;
+  email: string;
+  phone: string;
+  referralCode: string;
+  model: ResellerModel;
+  bankDetails: string;
+  status: ResellerStatus;
+  totalEarned: number;
+  pendingBalance: number;
+  paidOutTotal: number;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface ResellerCode {
+  code: string;
+  resellerId: string;
+  ownerUid: string;
+  model: ResellerModel;
+  active: boolean;
+  updatedAt?: unknown;
+}
+
+export interface ProductVariant {
+  id: string;
+  sku: string;
+  label: string;
+  attributes: Record<string, string>;
+  stock: number;
+  priceAdjustment: number;
+  available: boolean;
+  image?: string;
+}
+
+export interface ProductSpec {
+  key: string;
+  value: string;
 }
 
 export interface Product {
@@ -48,22 +127,33 @@ export interface Product {
   slug: string;
   sku: string;
   name: string;
+  brand: string;
   categoryId: string;
   subcategory: string;
   vendorId: string;
+  vendorName: string;
+  vendorOwnerUid: string;
   description: string;
   vendorBasePrice: number;
   markupPercent: number;
   price: number;
-  compareAtPrice?: number;
+  compareAtPrice: number;
+  resellerCommissionPercent: number;
+  resellerApprovedPrice: number;
   stock: number;
+  lowStockThreshold: number;
   images: string[];
-  sizes: string[];
-  colours: string[];
-  models: string[];
+  variants: ProductVariant[];
+  specs: ProductSpec[];
+  weightKg: number;
+  dimensions: string;
   featured: boolean;
+  trending: boolean;
   status: ProductStatus;
-  youtubeUrl?: string;
+  rejectionReason: string;
+  averageRating: number;
+  reviewCount: number;
+  youtubeUrl: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -130,29 +220,44 @@ export interface StaffMember {
 }
 
 export interface CartItem {
+  key: string;
   productId: string;
   slug: string;
   name: string;
   sku: string;
-  vendorId: string;
   categoryId: string;
+  vendorId: string;
+  vendorName: string;
+  vendorOwnerUid: string;
   price: number;
-  quantity: number;
   image: string;
-  selectedSize?: string;
-  selectedColour?: string;
-  selectedModel?: string;
+  quantity: number;
+  stock: number;
+  variantId: string;
+  variantLabel: string;
 }
 
-export interface OrderLineItem {
+export interface OrderItemSnapshot {
   productId: string;
-  name: string;
+  variantId: string;
   sku: string;
+  name: string;
   vendorId: string;
+  vendorName: string;
+  vendorOwnerUid: string;
   categoryId: string;
-  price: number;
+  unitPrice: number;
+  vendorBasePrice: number;
   quantity: number;
   variantSummary: string;
+  image: string;
+}
+
+export interface OrderTimelineEntry {
+  status: OrderStatus;
+  note: string;
+  timestamp: string;
+  actor: string;
 }
 
 export interface Order {
@@ -164,24 +269,32 @@ export interface Order {
   customerPhone: string;
   deliveryZoneId: string;
   deliveryZoneName: string;
+  deliveryState: string;
+  deliveryCity: string;
   deliveryAddress: string;
   deliveryLandmark: string;
-  items: OrderLineItem[];
+  items: OrderItemSnapshot[];
+  vendorIds: string[];
+  vendorOwnerUids: string[];
   subtotal: number;
   deliveryFee: number;
   discountAmount: number;
   promoCode: string;
   total: number;
-  paymentGateway: PaymentGateway;
+  resellerCode: string;
+  resellerId: string;
+  resellerCommissionAmount: number;
+  paymentGateway: 'Paystack';
   paymentMethod: PaymentMethod;
   paymentReference: string;
+  paymentVerificationSource: string;
   paymentStatus: PaymentStatus;
   status: OrderStatus;
+  timeline: OrderTimelineEntry[];
   refundNote: string;
   refundApprovedBy: string;
   createdAt?: unknown;
   updatedAt?: unknown;
-  isLocalGuest?: boolean;
 }
 
 export interface OrderTracking {
@@ -198,31 +311,113 @@ export interface OrderTracking {
   updatedAt?: unknown;
 }
 
-export type AppView =
-  | 'home'
-  | 'shop'
-  | 'product'
-  | 'vendors'
-  | 'vendor-detail'
-  | 'orders'
-  | 'help'
-  | 'admin';
+export interface ProductReview {
+  id: string;
+  productId: string;
+  userId: string;
+  authorName: string;
+  rating: number;
+  comment: string;
+  approved: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface Wishlist {
+  userId: string;
+  productIds: string[];
+  updatedAt?: unknown;
+}
+
+export interface Commission {
+  id: string;
+  orderId: string;
+  orderNumber: string;
+  resellerId: string;
+  resellerOwnerUid: string;
+  customerUid: string;
+  referralCode: string;
+  model: ResellerModel;
+  orderTotal: number;
+  commissionAmount: number;
+  status: CommissionStatus;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface Payout {
+  id: string;
+  payeeUid: string;
+  payeeType: 'reseller' | 'vendor';
+  payeeName: string;
+  amount: number;
+  bankDetails: string;
+  status: PayoutStatus;
+  note: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface NotificationItem {
+  id: string;
+  recipientUid: string;
+  title: string;
+  body: string;
+  read: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface AuditLog {
+  id: string;
+  actorUid: string;
+  actorEmail: string;
+  action: string;
+  entityType: string;
+  entityId: string;
+  summary: string;
+  createdAt?: unknown;
+}
+
+export interface MarketplaceSettings {
+  id: string;
+  storeName: string;
+  supportWhatsApp: string;
+  supportEmail: string;
+  defaultResellerCommissionPercent: number;
+  allowGuestCheckout: boolean;
+  updatedAt?: unknown;
+}
+
+export const ORDER_STATUS_SEQUENCE: OrderStatus[] = [
+  'Pending Payment',
+  'Paid',
+  'Processing',
+  'Ready for Dispatch',
+  'Shipped',
+  'Delivered',
+];
+
+export const ALL_ORDER_STATUSES: OrderStatus[] = [
+  'Pending Payment',
+  'Paid',
+  'Processing',
+  'Ready for Dispatch',
+  'Shipped',
+  'Delivered',
+  'Cancelled',
+  'Refund Requested',
+  'Refunded',
+];
 
 export const VALIDATION = {
-  ID_PATTERN: /^[a-zA-Z0-9_-]+$/,
-  SLUG_PATTERN: /^[a-z0-9-]+$/,
-  ORDER_NUMBER_PATTERN: /^GLM-[0-9]{4}-[A-Z0-9]{4,8}$/,
-  PROMO_CODE_PATTERN: /^[A-Z0-9_-]+$/,
-  MAX_PRODUCT_NAME: 120,
-  MAX_DESCRIPTION: 1200,
-  MAX_IMAGES: 6,
-  MAX_VARIANTS: 10,
-  MAX_SUBCATEGORIES: 12,
-  MAX_ADDRESS_STREET: 200,
-  MAX_LANDMARK: 160,
-  MAX_REFUND_NOTE: 300,
-  BOOTSTRAP_OWNER_EMAIL: 'okafordesmond07@gmail.com',
-  SUPPORT_WHATSAPP_NUMBER: '2348095550192',
+  ID_REGEX: /^[a-zA-Z0-9_-]{1,128}$/,
+  SLUG_REGEX: /^[a-z0-9-]{2,100}$/,
+  ORDER_NUMBER_REGEX: /^GLM-[0-9]{4}-[A-Z0-9]{4,8}$/,
+  REFERRAL_CODE_REGEX: /^[A-Z0-9_-]{4,24}$/,
+  PROMO_CODE_REGEX: /^[A-Z0-9_-]{2,32}$/,
+  PHONE_REGEX: /^[+0-9\s()-]{7,30}$/,
+  EMAIL_REGEX: /^[^\s@]+@[^\s@]+\.[^\s@]+$/,
 };
 
 export function formatNaira(amount: number): string {
@@ -230,50 +425,80 @@ export function formatNaira(amount: number): string {
   return `₦${safe.toLocaleString('en-NG')}`;
 }
 
-export function slugify(value: string): string {
+export function slugify(input: string): string {
   return (
-    value
+    input
       .toLowerCase()
       .trim()
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-+|-+$/g, '')
-      .slice(0, 80) || 'item'
+      .slice(0, 90) || 'item'
   );
 }
 
 export function generateOrderNumber(): string {
   const year = new Date().getFullYear();
-  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  let code = '';
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let suffix = '';
   for (let i = 0; i < 6; i += 1) {
-    code += alphabet[Math.floor(Math.random() * alphabet.length)];
+    suffix += chars[Math.floor(Math.random() * chars.length)];
   }
-  return `GLM-${year}-${code}`;
+  return `GLM-${year}-${suffix}`;
 }
 
-export function formatTimestamp(value: unknown): string {
-  if (!value) return 'Just now';
-  if (typeof value === 'string') {
-    const dt = new Date(value);
-    if (!Number.isNaN(dt.getTime())) {
-      return dt.toLocaleDateString('en-NG', {
-        day: 'numeric',
-        month: 'short',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-      });
-    }
-    return value;
+export function getEffectiveProductStock(product: Product, variantId?: string): number {
+  if (variantId && product.variants.length > 0) {
+    const matched = product.variants.find((v) => v.id === variantId);
+    if (!matched || !matched.available) return 0;
+    return Math.max(0, Number(matched.stock || 0));
   }
-  if (
-    typeof value === 'object' &&
-    value !== null &&
-    'toDate' in value &&
-    typeof (value as { toDate: () => Date }).toDate === 'function'
-  ) {
-    const dt = (value as { toDate: () => Date }).toDate();
-    return dt.toLocaleDateString('en-NG', {
+  if (product.variants.length > 0) {
+    const activeTotal = product.variants
+      .filter((v) => v.available)
+      .reduce((sum, v) => sum + Math.max(0, Number(v.stock || 0)), 0);
+    return activeTotal > 0 ? activeTotal : Math.max(0, Number(product.stock || 0));
+  }
+  return Math.max(0, Number(product.stock || 0));
+}
+
+export function getEffectiveProductPrice(product: Product, variantId?: string): number {
+  const base = Math.max(0, Number(product.price || 0));
+  if (variantId && product.variants.length > 0) {
+    const matched = product.variants.find((v) => v.id === variantId);
+    if (matched) {
+      return Math.max(0, Math.round(base + Number(matched.priceAdjustment || 0)));
+    }
+  }
+  return Math.round(base);
+}
+
+export function formatTimestamp(ts: unknown): string {
+  if (!ts) return 'Just now';
+  if (typeof ts === 'string') {
+    const d = new Date(ts);
+    return Number.isNaN(d.getTime())
+      ? ts
+      : d.toLocaleDateString('en-NG', {
+          day: 'numeric',
+          month: 'short',
+          year: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
+        });
+  }
+  if (typeof ts === 'object' && ts !== null && 'toDate' in ts && typeof (ts as { toDate: () => Date }).toDate === 'function') {
+    const d = (ts as { toDate: () => Date }).toDate();
+    return d.toLocaleDateString('en-NG', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  }
+  if (typeof ts === 'object' && ts !== null && 'seconds' in ts) {
+    const d = new Date(Number((ts as { seconds: number }).seconds) * 1000);
+    return d.toLocaleDateString('en-NG', {
       day: 'numeric',
       month: 'short',
       year: 'numeric',
@@ -284,32 +509,8 @@ export function formatTimestamp(value: unknown): string {
   return 'Just now';
 }
 
-export function buildWhatsAppUrl(message: string): string {
-  return `https://wa.me/${VALIDATION.SUPPORT_WHATSAPP_NUMBER}?text=${encodeURIComponent(message)}`;
+export function buildWhatsAppUrl(message: string, phoneNumber = '2348004548827'): string {
+  const digits = phoneNumber.replace(/[^0-9]/g, '') || '2348004548827';
+  return `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
 }
 
-export async function compressImageFile(file: File, maxWidth = 720, quality = 0.72): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Could not read image file.'));
-    reader.onload = () => {
-      const img = new Image();
-      img.onerror = () => reject(new Error('Unsupported image format.'));
-      img.onload = () => {
-        const scale = Math.min(1, maxWidth / img.width);
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.max(1, Math.round(img.width * scale));
-        canvas.height = Math.max(1, Math.round(img.height * scale));
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          reject(new Error('Canvas context unavailable.'));
-          return;
-        }
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        resolve(canvas.toDataURL('image/jpeg', quality));
-      };
-      img.src = String(reader.result);
-    };
-    reader.readAsDataURL(file);
-  });
-}

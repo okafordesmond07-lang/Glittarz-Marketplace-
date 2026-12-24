@@ -1,12 +1,21 @@
 import { BRAND_LOGO_PATH } from '../data/launchCatalog';
-import { AppView, buildWhatsAppUrl } from '../types';
+import { buildWhatsAppUrl, Category, MarketplaceSettings, ViewRoute } from '../types';
 
 interface FooterProps {
-  onNavigate: (view: AppView) => void;
+  categories: Category[];
+  settings: MarketplaceSettings;
+  onNavigate: (view: ViewRoute) => void;
   onSelectCategory: (categoryId: string) => void;
 }
 
-export function Footer({ onNavigate, onSelectCategory }: FooterProps) {
+export function Footer({
+  categories,
+  settings,
+  onNavigate,
+  onSelectCategory,
+}: FooterProps) {
+  const featuredFooterCats = categories.slice(0, 5);
+
   return (
     <footer className="bg-[#000000] text-white border-t border-white/10 mt-20">
       <div className="max-w-[1240px] mx-auto px-4 sm:px-6 py-14 grid grid-cols-1 md:grid-cols-12 gap-10">
@@ -18,24 +27,33 @@ export function Footer({ onNavigate, onSelectCategory }: FooterProps) {
             className="h-12 w-auto object-contain"
           />
           <p className="text-sm text-white/70 max-w-sm leading-relaxed">
-            Curated everyday goods from verified Nigerian partner studios. Transparent Naira pricing,
-            server-verified online payments, and flat zone-based delivery nationwide.
+            Multi-vendor Nigerian marketplace governed by Glittarz quality review, transparent Naira
+            pricing, server-verified Paystack checkout, and zone-based nationwide delivery.
           </p>
-          <div className="pt-1">
+          <div className="pt-1 flex flex-wrap gap-5">
             <a
-              href={buildWhatsAppUrl('Hello Glittarz Marketplace Support, I have a question about shopping on The Marketplace.')}
+              href={buildWhatsAppUrl(
+                'Hello Glittarz Marketplace Support, I have a question about shopping on The Marketplace.',
+                settings.supportWhatsApp,
+              )}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-2 text-sm font-medium text-[#F2B529] hover:text-[#DFBA6B] transition-colors"
             >
-              WhatsApp Customer Support &rarr;
+              WhatsApp Support &rarr;
+            </a>
+            <a
+              href={`mailto:${settings.supportEmail}`}
+              className="text-sm text-white/70 hover:text-white transition-colors"
+            >
+              {settings.supportEmail}
             </a>
           </div>
         </div>
 
         <div className="md:col-span-2 space-y-3">
           <h3 className="text-xs font-semibold tracking-[0.14em] uppercase text-[#DFBA6B]">
-            Shop
+            Catalogue
           </h3>
           <ul className="space-y-2 text-sm text-white/75">
             <li>
@@ -47,75 +65,50 @@ export function Footer({ onNavigate, onSelectCategory }: FooterProps) {
                 All Products
               </button>
             </li>
-            <li>
-              <button
-                type="button"
-                onClick={() => onSelectCategory('cat-electronics')}
-                className="hover:text-white transition-colors cursor-pointer"
-              >
-                Electronics &amp; Audio
-              </button>
-            </li>
-            <li>
-              <button
-                type="button"
-                onClick={() => onSelectCategory('cat-watches')}
-                className="hover:text-white transition-colors cursor-pointer"
-              >
-                Watches &amp; Jewellery
-              </button>
-            </li>
-            <li>
-              <button
-                type="button"
-                onClick={() => onSelectCategory('cat-beauty')}
-                className="hover:text-white transition-colors cursor-pointer"
-              >
-                Beauty &amp; Skincare
-              </button>
-            </li>
-            <li>
-              <button
-                type="button"
-                onClick={() => onSelectCategory('cat-home')}
-                className="hover:text-white transition-colors cursor-pointer"
-              >
-                Home &amp; Kitchen
-              </button>
-            </li>
+            {featuredFooterCats.map((cat) => (
+              <li key={cat.id}>
+                <button
+                  type="button"
+                  onClick={() => onSelectCategory(cat.id)}
+                  className="hover:text-white transition-colors cursor-pointer text-left"
+                >
+                  {cat.name}
+                </button>
+              </li>
+            ))}
           </ul>
         </div>
 
         <div className="md:col-span-2 space-y-3">
           <h3 className="text-xs font-semibold tracking-[0.14em] uppercase text-[#DFBA6B]">
-            Customers
+            Marketplace
           </h3>
           <ul className="space-y-2 text-sm text-white/75">
-            <li>
-              <button
-                type="button"
-                onClick={() => onNavigate('orders')}
-                className="hover:text-white transition-colors cursor-pointer"
-              >
-                Track Your Order
-              </button>
-            </li>
-            <li>
-              <button
-                type="button"
-                onClick={() => onNavigate('orders')}
-                className="hover:text-white transition-colors cursor-pointer"
-              >
-                Account &amp; Addresses
-              </button>
-            </li>
             <li>
               <button
                 type="button"
                 onClick={() => onNavigate('vendors')}
                 className="hover:text-white transition-colors cursor-pointer"
               >
-                Partner Storefronts
+                Vendors &amp; Portal
+              </button>
+            </li>
+            <li>
+              <button
+                type="button"
+                onClick={() => onNavigate('resellers')}
+                className="hover:text-white transition-colors cursor-pointer"
+              >
+                Reseller Program
+              </button>
+            </li>
+            <li>
+              <button
+                type="button"
+                onClick={() => onNavigate('orders')}
+                className="hover:text-white transition-colors cursor-pointer"
+              >
+                Orders &amp; Wishlist
               </button>
             </li>
             <li>
@@ -124,7 +117,7 @@ export function Footer({ onNavigate, onSelectCategory }: FooterProps) {
                 onClick={() => onNavigate('admin')}
                 className="hover:text-white transition-colors cursor-pointer"
               >
-                Staff Back Office
+                Admin Back Office
               </button>
             </li>
           </ul>
@@ -132,7 +125,7 @@ export function Footer({ onNavigate, onSelectCategory }: FooterProps) {
 
         <div className="md:col-span-3 space-y-3">
           <h3 className="text-xs font-semibold tracking-[0.14em] uppercase text-[#DFBA6B]">
-            Policies &amp; Support
+            Support &amp; Policies
           </h3>
           <ul className="space-y-2 text-sm text-white/75">
             <li>
@@ -177,8 +170,8 @@ export function Footer({ onNavigate, onSelectCategory }: FooterProps) {
 
       <div className="border-t border-white/10">
         <div className="max-w-[1240px] mx-auto px-4 sm:px-6 py-5 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-white/55">
-          <p>&copy; {new Date().getFullYear()} Glittarz — The Marketplace. All rights reserved.</p>
-          <p>Lagos &amp; Abuja Fulfilment &middot; Prices in Nigerian Naira (₦)</p>
+          <p>&copy; {new Date().getFullYear()} {settings.storeName}. All rights reserved.</p>
+          <p>Paystack Verified Naira Checkout &middot; Nationwide Nigerian Delivery</p>
         </div>
       </div>
     </footer>
