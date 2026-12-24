@@ -1,5 +1,6 @@
 import { ArrowRight, Heart, Search, ShieldCheck, ShoppingBag, Store, Tag, Truck } from 'lucide-react';
 import { FormEvent, useMemo, useState } from 'react';
+import { STUDIO_PRODUCT_LIBRARY } from '../data/launchCatalog';
 import {
   Category,
   DeliveryZone,
@@ -391,39 +392,78 @@ export function HomeView({
         </div>
       </section>
 
-      {/* Catalog Sections OR Clean Pre-Publication Awaiting Inventory State */}
+      {/* Catalog Sections OR Jumia-Style Studio Preview Awaiting Admin Pricing */}
       {approvedProducts.length === 0 ? (
-        <section className="max-w-[1240px] mx-auto px-4 sm:px-6 pt-16">
-          <div className="bg-white border border-[#E5E3DD] p-8 sm:p-12 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-            <div className="lg:col-span-8 space-y-3">
+        <section className="max-w-[1240px] mx-auto px-4 sm:px-6 pt-16 space-y-8">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-[#E5E3DD] pb-4">
+            <div>
               <p className="text-[11px] font-semibold tracking-[0.16em] uppercase text-[#8A5B06]">
-                Catalogue Onboarding Active
+                Studio Packshot Preview &middot; Ready for Admin Pricing
               </p>
-              <h2 className="font-display text-3xl sm:text-4xl font-semibold uppercase text-[#111113]">
-                Verified Products Publishing Soon
+              <h2 className="font-display text-3xl sm:text-4xl font-semibold uppercase text-[#111113] mt-1">
+                Upcoming Flagship Listings
               </h2>
-              <p className="text-sm text-[#52525B] max-w-2xl leading-relaxed">
-                All 12 Glittarz launch categories are configured and sample templates are held in{' '}
-                <strong className="text-[#111113]">Draft</strong> with zero stock until verified
-                vendor pricing and inventory are approved by Glittarz Administrators.
-              </p>
             </div>
-            <div className="lg:col-span-4 flex flex-col sm:flex-row lg:flex-col gap-3">
+            <div className="flex flex-wrap gap-2">
               <button
                 type="button"
                 onClick={() => onNavigate('admin')}
-                className="w-full px-5 py-3 bg-[#111113] text-white text-xs font-semibold uppercase tracking-[0.12em] hover:bg-[#F2B529] hover:text-[#000000] transition-colors cursor-pointer"
+                className="px-4 py-2.5 bg-[#111113] text-[#F2B529] text-xs font-semibold uppercase tracking-[0.1em] hover:bg-[#F2B529] hover:text-[#000000] transition-colors cursor-pointer"
               >
-                Open Admin Catalogue Approval
+                Set Prices &amp; Approve in Admin
               </button>
               <button
                 type="button"
                 onClick={() => onNavigate('vendors')}
-                className="w-full px-5 py-3 border border-[#111113] text-[#111113] text-xs font-semibold uppercase tracking-[0.12em] hover:bg-[#111113] hover:text-white transition-colors cursor-pointer"
+                className="px-4 py-2.5 border border-[#111113] text-[#111113] text-xs font-semibold uppercase tracking-[0.1em] hover:bg-[#111113] hover:text-white transition-colors cursor-pointer"
               >
-                Submit Product via Vendor Portal
+                Vendor Portal
               </button>
             </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+            {STUDIO_PRODUCT_LIBRARY.map((item) => (
+              <article
+                key={item.id}
+                className="group bg-white border border-[#E5E3DD] hover:border-[#111113] transition-colors flex flex-col justify-between"
+              >
+                <div>
+                  <div className="relative aspect-[4/3] bg-white border-b border-[#F0EFEA] overflow-hidden">
+                    <img
+                      src={item.imageUrl}
+                      alt={item.label}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                    />
+                    <span className="absolute top-2.5 left-2.5 bg-[#000000] text-[#F2B529] text-[10px] font-semibold uppercase tracking-[0.12em] px-2 py-0.5">
+                      Draft &middot; Coming Soon
+                    </span>
+                  </div>
+                  <div className="p-4 space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px] uppercase tracking-[0.1em] text-[#71717A]">
+                      <span>{item.subcategory}</span>
+                      <span className="font-mono">{item.sku}</span>
+                    </div>
+                    <h3 className="font-semibold text-sm text-[#111113] line-clamp-2">
+                      {item.label}
+                    </h3>
+                    <p className="text-xs font-medium text-[#8A5B06] pt-1">
+                      Naira price &amp; stock pending Admin entry
+                    </p>
+                  </div>
+                </div>
+                <div className="px-4 pb-4">
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('admin')}
+                    className="w-full py-2.5 border border-[#111113] text-[#111113] text-xs font-semibold uppercase tracking-[0.1em] hover:bg-[#111113] hover:text-[#F2B529] transition-colors cursor-pointer"
+                  >
+                    Configure Price in Admin
+                  </button>
+                </div>
+              </article>
+            ))}
           </div>
         </section>
       ) : (

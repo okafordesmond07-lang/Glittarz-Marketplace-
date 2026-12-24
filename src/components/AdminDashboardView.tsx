@@ -22,6 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import { FormEvent, useEffect, useMemo, useState } from 'react';
+import { STUDIO_PRODUCT_LIBRARY } from '../data/launchCatalog';
 import {
   checkSeedSentinel,
   compressImageFile,
@@ -997,6 +998,45 @@ export function AdminDashboardView({
                           </button>
                         </div>
                       ))}
+                    </div>
+                    {/* Quick-Attach Studio Packshots (Small Fan, Tripod Stand, Power Bank, Smart Watch) */}
+                    <div className="pt-2 space-y-1.5">
+                      <p className="text-[10px] font-semibold uppercase tracking-[0.1em] text-[#71717A]">
+                        Or Attach Glittarz Studio Packshot (1-Click):
+                      </p>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        {STUDIO_PRODUCT_LIBRARY.map((asset) => {
+                          const attached = editingProduct.images.includes(asset.imageUrl);
+                          return (
+                            <button
+                              key={asset.id}
+                              type="button"
+                              onClick={() => {
+                                if (attached) return;
+                                setEditingProduct({
+                                  ...editingProduct,
+                                  images: [...editingProduct.images, asset.imageUrl].slice(0, 6),
+                                });
+                              }}
+                              className={`flex items-center gap-2 p-1.5 border text-left text-[11px] cursor-pointer transition-colors ${
+                                attached
+                                  ? 'border-[#15803D] bg-[#F0FDF4] text-[#166534]'
+                                  : 'border-[#D4D2CC] bg-white hover:border-[#111113]'
+                              }`}
+                            >
+                              <img
+                                src={asset.imageUrl}
+                                alt={asset.label}
+                                referrerPolicy="no-referrer"
+                                className="w-9 h-9 object-cover bg-white border border-[#E5E3DD] shrink-0"
+                              />
+                              <span className="line-clamp-2 leading-tight font-medium">
+                                {attached ? 'Attached' : asset.label}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
                   </div>
 
