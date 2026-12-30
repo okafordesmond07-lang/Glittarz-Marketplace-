@@ -1,13 +1,14 @@
-import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
+import { onAuthStateChanged, signOut, User } from 'firebase/auth';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AdminDashboardView } from './components/AdminDashboardView';
+import { AuthModal } from './components/AuthModal';
 import { CartCheckoutDrawer } from './components/CartCheckoutDrawer';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Footer } from './components/Footer';
 import { Header } from './components/Header';
 import { HelpView } from './components/HelpView';
 import { HomeView } from './components/HomeView';
-import { OrdersAccountView } from './components/OrdersAccountView';
+import { AccountTab, OrdersAccountView } from './components/OrdersAccountView';
 import { ProductDetailView } from './components/ProductDetailView';
 import { ResellerView } from './components/ResellerView';
 import { ShopView } from './components/ShopView';
@@ -21,7 +22,7 @@ import {
   LAUNCH_PROMOTIONS,
   LAUNCH_VENDORS,
 } from './data/launchCatalog';
-import { auth, googleProvider } from './firebase';
+import { auth } from './firebase';
 import {
   ensureUserProfile,
   fetchCustomerOrders,
@@ -76,6 +77,7 @@ export default function App() {
   const [selectedVendorSlug, setSelectedVendorSlug] = useState('');
   const [shopInitialSearch, setShopInitialSearch] = useState('');
   const [shopInitialCategoryId, setShopInitialCategoryId] = useState('');
+  const [shopInitialSubcategory, setShopInitialSubcategory] = useState('');
 
   // Storefront data
   const [categories, setCategories] = useState<Category[]>(LAUNCH_CATEGORIES);
@@ -95,6 +97,8 @@ export default function App() {
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
 
   // Cart, Wishlist, Recently Viewed, Guest Orders & Reseller Referral Attribution
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [ordersInitialTab, setOrdersInitialTab] = useState<AccountTab>('orders');
   const [cartOpen, setCartOpen] = useState(false);
   const [cartItems, setCartItems] = useState<CartItem[]>(() => readJsonStorage(CART_STORAGE_KEY, []));
   const [wishlistIds, setWishlistIds] = useState<string[]>(() => readJsonStorage(WISHLIST_STORAGE_KEY, []));
@@ -216,13 +220,15 @@ export default function App() {
     user?.email && user.email.toLowerCase() === BOOTSTRAP_OWNER_EMAIL && user.emailVerified,
   );
 
-  const handleSignIn = async () => {
-    try {
-      await signInWithPopup(auth, googleProvider);
-      showToast('Signed in to Glittarz Marketplace.');
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Sign-in cancelled.');
-    }
+  const handleSignIn = () => {
+    setAuthModalOpen(true);
+  };
+
+  const handleOpenProfile = () => {
+    setOrdersInitialTab('profile');
+    setView('orders');
+    updateUrlParams({});
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleSignOut = async () => {
@@ -241,6 +247,9 @@ export default function App() {
   };
 
   const handleNavigate = (nextView: ViewRoute) => {
+    if (nextView === 'orders') {
+      setOrdersInitialTab('orders');
+    }
     setView(nextView);
     if (nextView !== 'product') {
       setSelectedProductSlug('');
@@ -419,10 +428,31 @@ export default function App() {
       <div className="min-h-screen flex flex-col bg-[#FAF9F6] text-[#111113]">
         <Header
           currentView={view}
+          categories={categories}
+          products={products}
           cartCount={cartCount}
           unreadNotifications={unreadNotifications}
+          user={user}
           onNavigate={handleNavigate}
+          onSearchCatalog={(q) => {
+            setShopInitialSearch(q);
+            setShopInitialCategoryId('');
+            setShopInitialSubcategory('');
+            setView('shop');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          onSelectCategory={(catId, sub) => {
+            setShopInitialCategoryId(catId);
+            setShopInitialSubcategory(sub || '');
+            setShopInitialSearch('');
+            setView('shop');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          onSelectProduct={handleSelectProduct}
           onOpenCart={() => setCartOpen(true)}
+          onOpenProfile={handleOpenProfile}
+          onSignIn={handleSignIn}
+          onSignOut={handleSignOut}
         />
 
         {toast && (
@@ -447,11 +477,13 @@ export default function App() {
               onSearchCatalog={(q) => {
                 setShopInitialSearch(q);
                 setShopInitialCategoryId('');
+                setShopInitialSubcategory('');
                 setView('shop');
                 window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
-              onSelectCategory={(catId) => {
+              onSelectCategory={(catId, sub) => {
                 setShopInitialCategoryId(catId);
+                setShopInitialSubcategory(sub || '');
                 setShopInitialSearch('');
                 setView('shop');
                 window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -465,15 +497,17 @@ export default function App() {
 
           {view === 'shop' && (
             <ShopView
-              key={`${shopInitialCategoryId}-${shopInitialSearch}`}
+              key={`${shopInitialCategoryId}-${shopInitialSubcategory}-${shopInitialSearch}`}
               categories={categories}
               products={products}
               recentlyViewedIds={recentlyViewedIds}
               wishlistIds={wishlistIds}
               initialSearch={shopInitialSearch}
               initialCategoryId={shopInitialCategoryId}
+              initialSubcategory={shopInitialSubcategory}
               onClearInitialFilters={() => {
                 setShopInitialCategoryId('');
+                setShopInitialSubcategory('');
                 setShopInitialSearch('');
               }}
               onSelectProduct={handleSelectProduct}
@@ -567,6 +601,7 @@ export default function App() {
               products={products}
               deliveryZones={deliveryZones}
               settings={settings}
+              initialTab={ordersInitialTab}
               onSignIn={handleSignIn}
               onSignOut={handleSignOut}
               onRefreshAccount={() => {
@@ -636,6 +671,12 @@ export default function App() {
             void loadStorefront();
           }}
           onSignIn={handleSignIn}
+        />
+
+        <AuthModal
+          open={authModalOpen}
+          onClose={() => setAuthModalOpen(false)}
+          onAuthSuccess={(msg) => showToast(msg)}
         />
       </div>
     </ErrorBoundary>

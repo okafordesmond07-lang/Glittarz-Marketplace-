@@ -65,6 +65,76 @@ export const STUDIO_PRODUCT_LIBRARY: StudioAssetItem[] = [
   },
 ];
 
+export interface CategoryRealSlide {
+  imageUrl: string;
+  label: string;
+  subcategory: string;
+  fit?: 'cover' | 'contain';
+}
+
+export const CATEGORY_REAL_SLIDES: Record<string, CategoryRealSlide[]> = {
+  'cat-home-living': [
+    { imageUrl: '/assets/categories/home-living-1.jpg', label: 'Living & Decor', subcategory: 'Decor & Wall Art', fit: 'cover' },
+    { imageUrl: '/assets/categories/home-living-2.jpg', label: 'Bedding & Duvet Sets', subcategory: 'Bedding & Duvet Sets', fit: 'cover' },
+    { imageUrl: '/assets/categories/home-living-3.jpg', label: 'Lighting & Lamps', subcategory: 'Lighting & Lamps', fit: 'contain' },
+  ],
+  'cat-kitchen-dining': [
+    { imageUrl: '/assets/categories/kitchen-dining-1.jpg', label: 'Cookware & Pots', subcategory: 'Cookware & Pots', fit: 'cover' },
+    { imageUrl: '/assets/categories/kitchen-dining-2.jpg', label: 'Dinnerware & Cutlery', subcategory: 'Dinnerware & Cutlery', fit: 'cover' },
+    { imageUrl: '/assets/categories/kitchen-dining-3.jpg', label: 'Beverage & Flasks', subcategory: 'Beverage & Flasks', fit: 'contain' },
+  ],
+  'cat-home-appliances': [
+    { imageUrl: '/assets/categories/home-appliances-1.jpg', label: 'Kitchen Appliances', subcategory: 'Kitchen Appliances', fit: 'contain' },
+    { imageUrl: '/assets/categories/home-appliances-2.jpg', label: 'Coffee & Brewing', subcategory: 'Kitchen Appliances', fit: 'cover' },
+    { imageUrl: '/assets/categories/home-appliances-3.jpg', label: 'Electric Kettles & Power', subcategory: 'Power & Inverters', fit: 'contain' },
+  ],
+  'cat-electronics': [
+    { imageUrl: '/assets/categories/electronics-1.jpg', label: 'Audio & Speakers', subcategory: 'Audio & Speakers', fit: 'contain' },
+    { imageUrl: '/assets/categories/electronics-2.jpg', label: 'Cameras & Tripods', subcategory: 'Cameras & Tripods', fit: 'contain' },
+    { imageUrl: '/assets/categories/electronics-3.jpg', label: 'Smart Televisions', subcategory: 'Televisions', fit: 'cover' },
+  ],
+  'cat-phones-tablets': [
+    { imageUrl: '/assets/categories/phones-tablets-1.jpg', label: 'Smartphones', subcategory: 'Smartphones', fit: 'contain' },
+    { imageUrl: '/assets/categories/phones-tablets-2.jpg', label: 'Tablets', subcategory: 'Tablets', fit: 'contain' },
+    { imageUrl: '/assets/categories/phones-tablets-3.jpg', label: 'Power Banks & Chargers', subcategory: 'Power Banks & Chargers', fit: 'cover' },
+  ],
+  'cat-computers-accessories': [
+    { imageUrl: '/assets/categories/computers-accessories-1.jpg', label: 'Laptops', subcategory: 'Laptops', fit: 'contain' },
+    { imageUrl: '/assets/categories/computers-accessories-2.jpg', label: 'Keyboards & Mice', subcategory: 'Keyboards & Mice', fit: 'contain' },
+    { imageUrl: '/assets/categories/computers-accessories-3.jpg', label: 'Monitors & Displays', subcategory: 'Monitors & Displays', fit: 'contain' },
+  ],
+  'cat-fashion-clothing': [
+    { imageUrl: '/assets/categories/fashion-clothing-1.jpg', label: 'Men Clothing', subcategory: 'Men Clothing', fit: 'contain' },
+    { imageUrl: '/assets/categories/fashion-clothing-2.jpg', label: 'Jackets & Casual', subcategory: 'Women Clothing', fit: 'cover' },
+    { imageUrl: '/assets/categories/fashion-clothing-3.jpg', label: 'Activewear & Polos', subcategory: 'Activewear', fit: 'contain' },
+  ],
+  'cat-bags-luggage': [
+    { imageUrl: '/assets/categories/bags-luggage-1.jpg', label: 'Handbags & Totes', subcategory: 'Handbags & Totes', fit: 'cover' },
+    { imageUrl: '/assets/categories/bags-luggage-2.jpg', label: 'Travel Luggage', subcategory: 'Travel Luggage', fit: 'contain' },
+    { imageUrl: '/assets/categories/bags-luggage-3.jpg', label: 'Crossbody & Laptop Bags', subcategory: 'Backpacks & Laptop Bags', fit: 'cover' },
+  ],
+  'cat-shoes-footwear': [
+    { imageUrl: '/assets/categories/shoes-footwear-1.jpg', label: 'Sneakers & Trainers', subcategory: 'Sneakers & Trainers', fit: 'cover' },
+    { imageUrl: '/assets/categories/shoes-footwear-2.jpg', label: 'Men Footwear', subcategory: 'Men Footwear', fit: 'contain' },
+    { imageUrl: '/assets/categories/shoes-footwear-3.jpg', label: 'Leather Loafers', subcategory: 'Women Footwear', fit: 'cover' },
+  ],
+  'cat-beauty-personal-care': [
+    { imageUrl: '/assets/categories/beauty-personal-care-1.jpg', label: 'Skincare & Makeup', subcategory: 'Skincare', fit: 'cover' },
+    { imageUrl: '/assets/categories/beauty-personal-care-2.jpg', label: 'Fragrances & Perfumes', subcategory: 'Fragrances & Perfumes', fit: 'contain' },
+    { imageUrl: '/assets/categories/beauty-personal-care-3.jpg', label: 'Hair Care & Styling', subcategory: 'Hair Care & Styling', fit: 'contain' },
+  ],
+  'cat-fashion-accessories': [
+    { imageUrl: '/assets/categories/fashion-accessories-1.jpg', label: 'Smart Watches', subcategory: 'Smart Watches', fit: 'cover' },
+    { imageUrl: '/assets/categories/fashion-accessories-2.jpg', label: 'Eyewear & Sunglasses', subcategory: 'Eyewear & Sunglasses', fit: 'cover' },
+    { imageUrl: '/assets/categories/fashion-accessories-3.jpg', label: 'Classic Watches', subcategory: 'Watches', fit: 'contain' },
+  ],
+  'cat-kids-toys-school': [
+    { imageUrl: '/assets/categories/kids-toys-school-1.jpg', label: 'Educational Toys', subcategory: 'Educational Toys', fit: 'cover' },
+    { imageUrl: '/assets/categories/kids-toys-school-2.jpg', label: 'School Bags & Lunchboxes', subcategory: 'School Bags & Lunchboxes', fit: 'contain' },
+    { imageUrl: '/assets/categories/kids-toys-school-3.jpg', label: 'Stationery & Books', subcategory: 'Stationery & Books', fit: 'cover' },
+  ],
+};
+
 /**
  * 12 Exact Launch Categories defined for Glittarz Marketplace.
  */
@@ -74,7 +144,7 @@ export const LAUNCH_CATEGORIES: Category[] = [
     name: 'Home & Living',
     slug: 'home-living',
     description: 'Bedding, curtains, organizers, lighting, and modern Nigerian home essentials.',
-    image: '',
+    image: '/assets/categories/home-living-1.jpg',
     subcategories: ['Bedding & Duvet Sets', 'Lighting & Lamps', 'Decor & Wall Art', 'Storage & Organization'],
     featured: true,
     sortOrder: 1,
@@ -85,7 +155,7 @@ export const LAUNCH_CATEGORIES: Category[] = [
     name: 'Kitchen & Dining',
     slug: 'kitchen-dining',
     description: 'Cookware sets, dinnerware, insulated flasks, and kitchen prep tools.',
-    image: '',
+    image: '/assets/categories/kitchen-dining-1.jpg',
     subcategories: ['Cookware & Pots', 'Dinnerware & Cutlery', 'Food Storage', 'Beverage & Flasks'],
     featured: true,
     sortOrder: 2,
@@ -95,8 +165,8 @@ export const LAUNCH_CATEGORIES: Category[] = [
     id: 'cat-home-appliances',
     name: 'Home Appliances',
     slug: 'home-appliances',
-    description: 'Rechargeable mini fans, blenders, air fryers, inverters, and home cooling.',
-    image: '/src/assets/images/small_rechargeable_fan_1798133443349.jpg',
+    description: 'Rechargeable mini fans, blenders, mixers, kettles, inverters, and home cooling.',
+    image: '/assets/categories/home-appliances-1.jpg',
     subcategories: ['Fans & Air Cooling', 'Kitchen Appliances', 'Power & Inverters', 'Laundry & Ironing'],
     featured: true,
     sortOrder: 3,
@@ -106,8 +176,8 @@ export const LAUNCH_CATEGORIES: Category[] = [
     id: 'cat-electronics',
     name: 'Electronics',
     slug: 'electronics',
-    description: 'Tripod stands, Bluetooth speakers, smart TVs, cameras, and creator gear.',
-    image: '/src/assets/images/phone_tripod_stand_1798133443033.jpg',
+    description: 'Headphones, tripod stands, Bluetooth speakers, smart TVs, and creator gear.',
+    image: '/assets/categories/electronics-1.jpg',
     subcategories: ['Audio & Speakers', 'Televisions', 'Cameras & Tripods', 'Power & Surge Protectors'],
     featured: true,
     sortOrder: 4,
@@ -117,8 +187,8 @@ export const LAUNCH_CATEGORIES: Category[] = [
     id: 'cat-phones-tablets',
     name: 'Phones & Tablets',
     slug: 'phones-tablets',
-    description: 'Fast power banks, smartphones, tablets, chargers, and protective cases.',
-    image: '/src/assets/images/fast_power_bank_1798133443465.jpg',
+    description: 'Smartphones, tablets, fast power banks, chargers, and protective cases.',
+    image: '/assets/categories/phones-tablets-1.jpg',
     subcategories: ['Power Banks & Chargers', 'Smartphones', 'Tablets', 'Cases & Screen Guards'],
     featured: true,
     sortOrder: 5,
@@ -128,8 +198,8 @@ export const LAUNCH_CATEGORIES: Category[] = [
     id: 'cat-computers-accessories',
     name: 'Computers & Accessories',
     slug: 'computers-accessories',
-    description: 'Laptops, monitors, keyboards, external drives, and workspace essentials.',
-    image: '',
+    description: 'Laptops, monitors, keyboards, mice, external drives, and workspace essentials.',
+    image: '/assets/categories/computers-accessories-1.jpg',
     subcategories: ['Laptops', 'Monitors & Displays', 'Keyboards & Mice', 'Storage & Networking'],
     featured: true,
     sortOrder: 6,
@@ -140,7 +210,7 @@ export const LAUNCH_CATEGORIES: Category[] = [
     name: 'Fashion & Clothing',
     slug: 'fashion-clothing',
     description: 'Contemporary womenswear, menswear, native kaftans, and smart casual attire.',
-    image: '',
+    image: '/assets/categories/fashion-clothing-1.jpg',
     subcategories: ['Women Clothing', 'Men Clothing', 'Native & Occasion Wear', 'Activewear'],
     featured: true,
     sortOrder: 7,
@@ -151,9 +221,9 @@ export const LAUNCH_CATEGORIES: Category[] = [
     name: 'Bags & Luggage',
     slug: 'bags-luggage',
     description: 'Structured handbags, laptop backpacks, travel suitcases, and duffels.',
-    image: '',
+    image: '/assets/categories/bags-luggage-1.jpg',
     subcategories: ['Handbags & Totes', 'Backpacks & Laptop Bags', 'Travel Luggage', 'Crossbody & Clutches'],
-    featured: false,
+    featured: true,
     sortOrder: 8,
     active: true,
   },
@@ -162,7 +232,7 @@ export const LAUNCH_CATEGORIES: Category[] = [
     name: 'Shoes & Footwear',
     slug: 'shoes-footwear',
     description: 'Leather loafers, sneakers, heels, sandals, and everyday footwear.',
-    image: '',
+    image: '/assets/categories/shoes-footwear-1.jpg',
     subcategories: ['Men Footwear', 'Women Footwear', 'Sneakers & Trainers', 'Sandals & Slides'],
     featured: true,
     sortOrder: 9,
@@ -173,9 +243,9 @@ export const LAUNCH_CATEGORIES: Category[] = [
     name: 'Beauty & Personal Care',
     slug: 'beauty-personal-care',
     description: 'Skincare essentials, fragrances, haircare, and personal grooming kits.',
-    image: '',
+    image: '/assets/categories/beauty-personal-care-1.jpg',
     subcategories: ['Skincare', 'Fragrances & Perfumes', 'Hair Care & Styling', 'Grooming Tools'],
-    featured: false,
+    featured: true,
     sortOrder: 10,
     active: true,
   },
@@ -184,7 +254,7 @@ export const LAUNCH_CATEGORIES: Category[] = [
     name: 'Fashion Accessories',
     slug: 'fashion-accessories',
     description: 'Smart watches, wristwatches, sunglasses, belts, and statement finishing pieces.',
-    image: '/src/assets/images/amoled_smart_watch_1798133443861.jpg',
+    image: '/assets/categories/fashion-accessories-1.jpg',
     subcategories: ['Watches', 'Smart Watches', 'Eyewear & Sunglasses', 'Belts & Wallets'],
     featured: true,
     sortOrder: 11,
@@ -195,9 +265,9 @@ export const LAUNCH_CATEGORIES: Category[] = [
     name: 'Kids, Toys & School Supplies',
     slug: 'kids-toys-school',
     description: 'Children clothing, educational toys, school bags, lunchboxes, and stationery.',
-    image: '',
+    image: '/assets/categories/kids-toys-school-1.jpg',
     subcategories: ['School Bags & Lunchboxes', 'Educational Toys', 'Stationery & Books', 'Kids Apparel'],
-    featured: false,
+    featured: true,
     sortOrder: 12,
     active: true,
   },

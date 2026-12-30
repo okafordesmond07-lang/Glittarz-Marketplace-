@@ -1,6 +1,17 @@
-import { ArrowRight, Heart, Search, ShieldCheck, ShoppingBag, Store, Tag, Truck } from 'lucide-react';
-import { FormEvent, useMemo, useState } from 'react';
-import { STUDIO_PRODUCT_LIBRARY } from '../data/launchCatalog';
+import {
+  ArrowRight,
+  ChevronLeft,
+  ChevronRight,
+  Heart,
+  Search,
+  ShieldCheck,
+  ShoppingBag,
+  Store,
+  Tag,
+  Truck,
+} from 'lucide-react';
+import { FormEvent, useMemo, useRef, useState } from 'react';
+import { CATEGORY_REAL_SLIDES, STUDIO_PRODUCT_LIBRARY } from '../data/launchCatalog';
 import {
   Category,
   DeliveryZone,
@@ -12,6 +23,7 @@ import {
   Vendor,
   ViewRoute,
 } from '../types';
+import { CategorySlideCard } from './CategorySlideCard';
 import { ProductVisual } from './ProductVisual';
 
 interface HomeViewProps {
@@ -23,7 +35,7 @@ interface HomeViewProps {
   wishlistIds: string[];
   onNavigate: (view: ViewRoute) => void;
   onSearchCatalog: (query: string) => void;
-  onSelectCategory: (categoryId: string) => void;
+  onSelectCategory: (categoryId: string, subcategory?: string) => void;
   onSelectProduct: (slug: string) => void;
   onSelectVendor: (slug: string) => void;
   onQuickAddToCart: (product: Product) => void;
@@ -46,6 +58,17 @@ export function HomeView({
   onToggleWishlist,
 }: HomeViewProps) {
   const [heroQuery, setHeroQuery] = useState('');
+  const categoryRailRef = useRef<HTMLDivElement | null>(null);
+
+  const scrollCategoryRail = (direction: 'left' | 'right') => {
+    const el = categoryRailRef.current;
+    if (!el) return;
+    const distance = Math.max(280, Math.round(el.clientWidth * 0.72));
+    el.scrollBy({
+      left: direction === 'left' ? -distance : distance,
+      behavior: 'smooth',
+    });
+  };
 
   const approvedProducts = useMemo(
     () => products.filter((p) => p.status === 'Approved' && p.price > 0),
@@ -57,10 +80,13 @@ export function HomeView({
     [promotions],
   );
 
-  const featuredCategories = useMemo(() => {
-    const featured = categories.filter((c) => c.active && c.featured);
-    return featured.length > 0 ? featured : categories.filter((c) => c.active).slice(0, 8);
-  }, [categories]);
+  const activeCategories = useMemo(
+    () =>
+      [...categories]
+        .filter((c) => c.active)
+        .sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0)),
+    [categories],
+  );
 
   const categoryCounts = useMemo(() => {
     const map = new Map<string, number>();
@@ -331,12 +357,83 @@ export function HomeView({
         </div>
       </section>
 
-      {/* Featured Launch Categories */}
-      <section className="max-w-[1240px] mx-auto px-4 sm:px-6 pt-16">
+      {/* Temu-Style Horizontal Sliding Circular Category Strip (Real Photographs) */}
+      <section className="bg-white border-b border-[#E5E3DD]">
+        <div className="max-w-[1240px] mx-auto px-4 sm:px-6 py-6">
+          <div className="flex items-center justify-between gap-4 mb-4">
+            <h2 className="text-sm font-bold uppercase tracking-[0.12em] text-[#111113]">
+              Browse Departments
+            </h2>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => scrollCategoryRail('left')}
+                aria-label="Scroll categories left"
+                className="w-8 h-8 rounded-full border border-[#D4D2CC] hover:border-[#111113] hover:bg-[#111113] hover:text-white text-[#111113] flex items-center justify-center transition-colors cursor-pointer"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => scrollCategoryRail('right')}
+                aria-label="Scroll categories right"
+                className="w-8 h-8 rounded-full border border-[#D4D2CC] hover:border-[#111113] hover:bg-[#111113] hover:text-white text-[#111113] flex items-center justify-center transition-colors cursor-pointer"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          <div
+            ref={categoryRailRef}
+            className="flex items-start gap-5 overflow-x-auto pb-2 scroll-smooth snap-x snap-mandatory [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          >
+            {activeCategories.map((cat) => {
+              const firstReal = CATEGORY_REAL_SLIDES[cat.id]?.[0];
+              const imgUrl = firstReal?.imageUrl || cat.image;
+              const fit = firstReal?.fit === 'contain' ? 'object-contain p-2 bg-white' : 'object-cover';
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => onSelectCategory(cat.id)}
+                  className="group snap-start shrink-0 w-24 sm:w-28 flex flex-col items-center text-center gap-2 cursor-pointer"
+                >
+                  <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full bg-white border border-[#E5E3DD] group-hover:border-[#111113] shadow-xs overflow-hidden flex items-center justify-center transition-all group-hover:-translate-y-0.5">
+                    {imgUrl ? (
+                      <img
+                        src={imgUrl}
+                        alt={cat.name}
+                        referrerPolicy="no-referrer"
+                        loading="lazy"
+                        className={`w-full h-full ${fit} group-hover:scale-105 transition-transform duration-300`}
+                      />
+                    ) : (
+                      <ProductVisual
+                        src=""
+                        alt={cat.name}
+                        categoryId={cat.id}
+                        title={cat.name}
+                        className="w-full h-full"
+                      />
+                    )}
+                  </div>
+                  <span className="text-xs font-medium text-[#27272A] group-hover:text-[#8A5B06] leading-snug line-clamp-2">
+                    {cat.name}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+
+      {/* Featured Launch Categories — Interactive Real-Photo Slider on Every Category */}
+      <section className="max-w-[1240px] mx-auto px-4 sm:px-6 pt-14">
         <div className="flex items-end justify-between gap-4 border-b border-[#E5E3DD] pb-4 mb-8">
           <div>
             <p className="text-[11px] font-semibold tracking-[0.16em] uppercase text-[#8A5B06]">
-              12 Launch Departments
+              12 Launch Departments &middot; Slide Each Category to Preview
             </p>
             <h2 className="font-display text-3xl sm:text-4xl font-semibold tracking-tight text-[#111113] uppercase mt-1">
               Shop by Category
@@ -352,43 +449,14 @@ export function HomeView({
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-          {featuredCategories.map((cat) => {
-            const count = categoryCounts.get(cat.id) || 0;
-            return (
-              <button
-                key={cat.id}
-                type="button"
-                onClick={() => onSelectCategory(cat.id)}
-                className="group text-left bg-white border border-[#E5E3DD] hover:border-[#111113] transition-colors overflow-hidden flex flex-col cursor-pointer"
-              >
-                <div className="aspect-[16/9] w-full bg-[#F2F0EB] overflow-hidden">
-                  <ProductVisual
-                    src={cat.image}
-                    alt={cat.name}
-                    categoryId={cat.id}
-                    title={cat.name}
-                    className="w-full h-full group-hover:scale-[1.03] transition-transform duration-300"
-                  />
-                </div>
-                <div className="p-4 flex-1 flex flex-col justify-between gap-2">
-                  <div>
-                    <div className="flex items-center justify-between gap-2">
-                      <h3 className="font-semibold text-sm text-[#111113] group-hover:text-[#8A5B06] transition-colors">
-                        {cat.name}
-                      </h3>
-                      <span className="font-mono text-xs text-[#71717A] tabular-nums">
-                        {count} {count === 1 ? 'item' : 'items'}
-                      </span>
-                    </div>
-                    <p className="text-xs text-[#52525B] mt-1 line-clamp-2">{cat.description}</p>
-                  </div>
-                  <p className="text-[11px] text-[#71717A] truncate pt-2 border-t border-[#F0EFEA]">
-                    {cat.subcategories.slice(0, 3).join(' · ')}
-                  </p>
-                </div>
-              </button>
-            );
-          })}
+          {activeCategories.map((cat) => (
+            <CategorySlideCard
+              key={cat.id}
+              category={cat}
+              itemCount={categoryCounts.get(cat.id) || 0}
+              onSelectCategory={onSelectCategory}
+            />
+          ))}
         </div>
       </section>
 

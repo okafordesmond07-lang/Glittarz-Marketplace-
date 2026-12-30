@@ -26,6 +26,7 @@ interface ShopViewProps {
   wishlistIds: string[];
   initialSearch: string;
   initialCategoryId: string;
+  initialSubcategory?: string;
   onClearInitialFilters: () => void;
   onSelectProduct: (slug: string) => void;
   onQuickAddToCart: (product: Product) => void;
@@ -43,6 +44,7 @@ export function ShopView({
   wishlistIds,
   initialSearch,
   initialCategoryId,
+  initialSubcategory = '',
   onClearInitialFilters,
   onSelectProduct,
   onQuickAddToCart,
@@ -51,7 +53,7 @@ export function ShopView({
 }: ShopViewProps) {
   const [searchQuery, setSearchQuery] = useState(initialSearch);
   const [selectedCategoryId, setSelectedCategoryId] = useState(initialCategoryId);
-  const [selectedSubcategory, setSelectedSubcategory] = useState('');
+  const [selectedSubcategory, setSelectedSubcategory] = useState(initialSubcategory);
   const [selectedBrand, setSelectedBrand] = useState('');
   const [availability, setAvailability] = useState<AvailabilityFilter>('all');
   const [minPrice, setMinPrice] = useState('');
@@ -162,7 +164,11 @@ export function ShopView({
             Glittarz Public Catalogue
           </p>
           <h1 className="font-display text-4xl sm:text-5xl font-bold uppercase text-[#111113] mt-1">
-            {activeCategory ? activeCategory.name : 'All Approved Products'}
+            {activeCategory
+              ? selectedSubcategory
+                ? `${activeCategory.name} — ${selectedSubcategory}`
+                : activeCategory.name
+              : 'All Approved Products'}
           </h1>
           <p className="text-sm text-[#52525B] mt-1">
             {filteredProducts.length} {filteredProducts.length === 1 ? 'product' : 'products'} available across verified vendors.

@@ -2,15 +2,28 @@ import { User } from 'firebase/auth';
 import {
   Bell,
   Check,
+  Eye,
+  EyeOff,
   Heart,
+  KeyRound,
+  Lock,
   MapPin,
   Package,
   Search,
+  ShieldCheck,
   ShoppingBag,
   Trash2,
   User as UserIcon,
 } from 'lucide-react';
-import { FormEvent, useMemo, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useState } from 'react';
+import {
+  formatFirebaseAuthError,
+  linkGoogleToCurrentAccount,
+  linkPasswordToCurrentAccount,
+  sendAccountPasswordReset,
+  updateAccountPassword,
+  updateAuthDisplayName,
+} from '../firebase';
 import {
   customerOrderAction,
   deleteUserAddress,
@@ -54,9 +67,10 @@ interface OrdersAccountViewProps {
   onSelectProduct: (slug: string) => void;
   onQuickAddToCart: (product: Product) => void;
   onToggleWishlist: (productId: string) => void;
+  initialTab?: AccountTab;
 }
 
-type AccountTab = 'orders' | 'wishlist' | 'notifications' | 'addresses' | 'profile';
+export type AccountTab = 'orders' | 'wishlist' | 'notifications' | 'addresses' | 'profile';
 
 export function OrdersAccountView({
   user,
@@ -75,8 +89,9 @@ export function OrdersAccountView({
   onSelectProduct,
   onQuickAddToCart,
   onToggleWishlist,
+  initialTab = 'orders',
 }: OrdersAccountViewProps) {
-  const [activeTab, setActiveTab] = useState<AccountTab>('orders');
+  const [activeTab, setActiveTab] = useState<AccountTab>(initialTab);
   const [trackCode, setTrackCode] = useState('');
   const [trackResult, setTrackResult] = useState<OrderTracking | null>(null);
   const [trackError, setTrackError] = useState('');
@@ -86,6 +101,17 @@ export function OrdersAccountView({
   const [displayName, setDisplayName] = useState(profile?.displayName || user?.displayName || '');
   const [phone, setPhone] = useState(profile?.phone || '');
   const [profileSavedMsg, setProfileSavedMsg] = useState('');
+  const [profileError, setProfileError] = useState('');
+  const [savingProfile, setSavingProfile] = useState(false);
+
+  // Password & Security state
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPasswords, setShowPasswords] = useState(false);
+  const [securityBusy, setSecurityBusy] = useState(false);
+  const [securitySuccess, setSecuritySuccess] = useState('');
+  const [securityError, setSecurityError] = useState('');
 
   // New Address state
   const [addrLabel, setAddrLabel] = useState('Home');
@@ -98,6 +124,24 @@ export function OrdersAccountView({
   const [addrMsg, setAddrMsg] = useState('');
 
   const [actionBusyId, setActionBusyId] = useState('');
+
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
+
+  useEffect(() => {
+    setDisplayName(profile?.displayName || user?.displayName || '');
+    setPhone(profile?.phone || '');
+    setAddrRecipient((prev) => prev || profile?.displayName || user?.displayName || '');
+    setAddrPhone((prev) => prev || profile?.phone || '');
+  }, [profile, user]);
+
+  const linkedProviders = useMemo(
+    () => (user?.providerData || []).map((p) => p.providerId),
+    [user],
+  );
+  const hasGoogleProvider = linkedProviders.includes('google.com');
+  const hasPasswordProvider = linkedProviders.includes('password');
 
   const allVisibleOrders = useMemo(() => {
     const combined = [...orders, ...guestOrders];
@@ -150,10 +194,98 @@ export function OrdersAccountView({
   const handleProfileSave = async (e: FormEvent) => {
     e.preventDefault();
     if (!user) return;
-    await updateUserProfile(user.uid, displayName, phone);
-    setProfileSavedMsg('Profile updated.');
-    onRefreshAccount();
-    setTimeout(() => setProfileSavedMsg(''), 2500);
+    setProfileError('');
+    setProfileSavedMsg('');
+    if (displayName.trim().length < 2) {
+      setProfileError('Enter a display name of at least 2 characters.');
+      return;
+    }
+    setSavingProfile(true);
+    try {
+      await Promise.all([
+        updateUserProfile(user.uid, displayName, phone),
+        updateAuthDisplayName(displayName),
+      ]);
+      setProfileSavedMsg('Profile updated successfully.');
+      onRefreshAccount();
+      setTimeout(() => setProfileSavedMsg(''), 3000);
+    } catch (err) {
+      setProfileError(err instanceof Error ? err.message : 'Could not update profile.');
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const handleSetOrChangePassword = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!user) return;
+    setSecurityError('');
+    setSecuritySuccess('');
+
+    if (newPassword.length < 8) {
+      setSecurityError('New password must be at least 8 characters.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setSecurityError('New passwords do not match.');
+      return;
+    }
+
+    setSecurityBusy(true);
+    try {
+      if (hasPasswordProvider) {
+        if (!currentPassword) {
+          setSecurityError('Enter your current password to verify your identity.');
+          setSecurityBusy(false);
+          return;
+        }
+        await updateAccountPassword(currentPassword, newPassword);
+        setSecuritySuccess('Password changed successfully.');
+      } else {
+        await linkPasswordToCurrentAccount(newPassword);
+        setSecuritySuccess(
+          'Password linked to your Google account. You can now sign in with either Google or email & password.',
+        );
+      }
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      onRefreshAccount();
+    } catch (err) {
+      setSecurityError(formatFirebaseAuthError(err));
+    } finally {
+      setSecurityBusy(false);
+    }
+  };
+
+  const handleSendResetEmail = async () => {
+    if (!user?.email) return;
+    setSecurityError('');
+    setSecuritySuccess('');
+    setSecurityBusy(true);
+    try {
+      await sendAccountPasswordReset(user.email);
+      setSecuritySuccess(`Password reset email sent to ${user.email}.`);
+    } catch (err) {
+      setSecurityError(formatFirebaseAuthError(err));
+    } finally {
+      setSecurityBusy(false);
+    }
+  };
+
+  const handleLinkGoogle = async () => {
+    setSecurityError('');
+    setSecuritySuccess('');
+    setSecurityBusy(true);
+    try {
+      await linkGoogleToCurrentAccount();
+      setSecuritySuccess('Google account connected successfully.');
+      onRefreshAccount();
+    } catch (err) {
+      setSecurityError(formatFirebaseAuthError(err));
+    } finally {
+      setSecurityBusy(false);
+    }
   };
 
   const handleAddAddress = async (e: FormEvent) => {
@@ -215,9 +347,23 @@ export function OrdersAccountView({
           </h1>
         </div>
         {user ? (
-          <div className="flex items-center gap-4 text-xs">
-            <div className="text-right">
-              <p className="font-semibold text-[#111113]">{profile?.displayName || user.displayName}</p>
+          <div className="flex items-center gap-3.5 text-xs">
+            {user.photoURL ? (
+              <img
+                src={user.photoURL}
+                alt={profile?.displayName || user.displayName || 'Account avatar'}
+                referrerPolicy="no-referrer"
+                className="w-10 h-10 rounded-full object-cover border border-[#E5E3DD] shrink-0"
+              />
+            ) : (
+              <div className="w-10 h-10 rounded-full bg-[#111113] text-[#F2B529] font-display text-base font-bold flex items-center justify-center shrink-0">
+                {(profile?.displayName || user.displayName || user.email || 'U')
+                  .charAt(0)
+                  .toUpperCase()}
+              </div>
+            )}
+            <div className="text-left sm:text-right">
+              <p className="font-semibold text-[#111113]">{profile?.displayName || user.displayName || 'Customer'}</p>
               <p className="text-[#71717A]">{user.email}</p>
             </div>
             <button
@@ -234,7 +380,7 @@ export function OrdersAccountView({
             onClick={onSignIn}
             className="px-5 py-2.5 bg-[#111113] text-white text-xs font-semibold uppercase tracking-[0.12em] hover:bg-[#F2B529] hover:text-[#000000] cursor-pointer"
           >
-            Sign In with Google
+            Sign In / Create Account
           </button>
         )}
       </div>
@@ -320,7 +466,7 @@ export function OrdersAccountView({
             { id: 'wishlist', label: `Wishlist (${wishlistProducts.length})`, Icon: Heart },
             { id: 'notifications', label: `Notifications (${unreadCount})`, Icon: Bell },
             { id: 'addresses', label: `Addresses (${savedAddresses.length})`, Icon: MapPin },
-            { id: 'profile', label: 'Profile', Icon: UserIcon },
+            { id: 'profile', label: 'Profile & Security', Icon: UserIcon },
           ] as const
         ).map((tab) => (
           <button
@@ -676,51 +822,233 @@ export function OrdersAccountView({
         </div>
       )}
 
-      {/* TAB: PROFILE */}
+      {/* TAB: PROFILE & PASSWORD SECURITY */}
       {activeTab === 'profile' && (
-        <div className="max-w-lg bg-white border border-[#E5E3DD] p-6 space-y-4">
+        <div>
           {!user ? (
-            <p className="text-sm text-[#52525B]">Sign in to manage your customer profile.</p>
-          ) : (
-            <form onSubmit={handleProfileSave} className="space-y-4">
-              <div>
-                <label className="text-xs font-semibold uppercase tracking-[0.1em] text-[#71717A] block mb-1">
-                  Display Name
-                </label>
-                <input
-                  value={displayName}
-                  onChange={(e) => setDisplayName(e.target.value)}
-                  className="w-full border border-[#D4D2CC] px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="text-xs font-semibold uppercase tracking-[0.1em] text-[#71717A] block mb-1">
-                  Phone Number
-                </label>
-                <input
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  className="w-full border border-[#D4D2CC] px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="text-xs font-semibold uppercase tracking-[0.1em] text-[#71717A] block mb-1">
-                  Verified Email
-                </label>
-                <input
-                  value={user.email || ''}
-                  disabled
-                  className="w-full border border-[#E5E3DD] bg-[#F5F4F0] px-3 py-2 text-sm text-[#71717A]"
-                />
-              </div>
-              {profileSavedMsg && <p className="text-xs text-[#15803D] font-semibold">{profileSavedMsg}</p>}
+            <div className="max-w-lg bg-white border border-[#E5E3DD] p-6 space-y-4">
+              <h2 className="font-display text-2xl font-semibold uppercase text-[#111113]">
+                Profile &amp; Account Security
+              </h2>
+              <p className="text-sm text-[#52525B] leading-relaxed">
+                Sign in with Google or create an Email &amp; Password account to manage your display
+                name, Nigerian phone number, delivery addresses, and login security.
+              </p>
               <button
-                type="submit"
-                className="px-5 py-2.5 bg-[#111113] text-white text-xs font-semibold uppercase tracking-[0.1em] cursor-pointer"
+                type="button"
+                onClick={onSignIn}
+                className="px-5 py-2.5 bg-[#111113] text-white text-xs font-semibold uppercase tracking-[0.12em] hover:bg-[#F2B529] hover:text-[#000000] cursor-pointer"
               >
-                Update Profile
+                Sign In / Create Account
               </button>
-            </form>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
+              {/* Left Column: Customer Profile Details */}
+              <div className="lg:col-span-6 bg-white border border-[#E5E3DD] p-6 space-y-5">
+                <div className="flex items-center gap-4 pb-4 border-b border-[#F0EFEA]">
+                  {user.photoURL ? (
+                    <img
+                      src={user.photoURL}
+                      alt={displayName || 'Customer profile photo'}
+                      referrerPolicy="no-referrer"
+                      className="w-16 h-16 rounded-full object-cover border border-[#E5E3DD] shrink-0"
+                    />
+                  ) : (
+                    <div className="w-16 h-16 rounded-full bg-[#111113] text-[#F2B529] font-display text-2xl font-bold flex items-center justify-center shrink-0">
+                      {(displayName || user.email || 'U').charAt(0).toUpperCase()}
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <h2 className="font-display text-2xl font-semibold uppercase text-[#111113] truncate">
+                      {displayName || user.displayName || 'Glittarz Member'}
+                    </h2>
+                    <p className="text-xs text-[#71717A] truncate">{user.email}</p>
+                    <p className="text-[11px] text-[#52525B] mt-1">
+                      Sign-in methods:{' '}
+                      <strong className="text-[#111113]">
+                        {[
+                          hasGoogleProvider ? 'Google' : null,
+                          hasPasswordProvider ? 'Email & Password' : null,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ') || 'Active'}
+                      </strong>
+                    </p>
+                  </div>
+                </div>
+
+                <form onSubmit={handleProfileSave} className="space-y-4">
+                  <div>
+                    <label className="text-xs font-semibold uppercase tracking-[0.1em] text-[#71717A] block mb-1">
+                      Full / Display Name
+                    </label>
+                    <input
+                      value={displayName}
+                      onChange={(e) => setDisplayName(e.target.value)}
+                      placeholder="Your name"
+                      className="w-full border border-[#D4D2CC] px-3 py-2 text-sm focus:outline-none focus:border-[#111113]"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs font-semibold uppercase tracking-[0.1em] text-[#71717A] block mb-1">
+                      Nigerian Phone Number (for Delivery &amp; WhatsApp Updates)
+                    </label>
+                    <input
+                      value={phone}
+                      onChange={(e) => setPhone(e.target.value)}
+                      placeholder="e.g. 0803 123 4567"
+                      className="w-full border border-[#D4D2CC] px-3 py-2 text-sm focus:outline-none focus:border-[#111113]"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs font-semibold uppercase tracking-[0.1em] text-[#71717A] block mb-1">
+                      Account Email {user.emailVerified ? '· Verified' : ''}
+                    </label>
+                    <input
+                      value={user.email || ''}
+                      disabled
+                      className="w-full border border-[#E5E3DD] bg-[#F5F4F0] px-3 py-2 text-sm text-[#71717A]"
+                    />
+                  </div>
+                  {profileError && <p className="text-xs text-[#B91C1C] font-medium">{profileError}</p>}
+                  {profileSavedMsg && (
+                    <p className="text-xs text-[#15803D] font-semibold">{profileSavedMsg}</p>
+                  )}
+                  <button
+                    type="submit"
+                    disabled={savingProfile}
+                    className="px-5 py-2.5 bg-[#111113] text-white hover:bg-[#F2B529] hover:text-[#000000] text-xs font-semibold uppercase tracking-[0.1em] transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    {savingProfile ? 'Saving...' : 'Update Profile'}
+                  </button>
+                </form>
+              </div>
+
+              {/* Right Column: Password & Sign-In Security */}
+              <div className="lg:col-span-6 bg-white border border-[#E5E3DD] p-6 space-y-5">
+                <div className="pb-4 border-b border-[#F0EFEA] space-y-1">
+                  <div className="flex items-center gap-2 text-[#111113]">
+                    <ShieldCheck className="w-5 h-5 text-[#8A5B06]" />
+                    <h2 className="font-display text-2xl font-semibold uppercase">
+                      Password &amp; Sign-In Security
+                    </h2>
+                  </div>
+                  <p className="text-xs text-[#52525B] leading-relaxed">
+                    {hasGoogleProvider && !hasPasswordProvider
+                      ? 'You signed in with Google, so Google protects your password automatically. You can optionally set a Glittarz password below if you also want to sign in with email and password.'
+                      : 'Update your Glittarz password or send a secure password reset link to your email.'}
+                  </p>
+                </div>
+
+                <form onSubmit={handleSetOrChangePassword} className="space-y-3.5">
+                  {hasPasswordProvider && (
+                    <div>
+                      <label className="text-xs font-semibold uppercase tracking-[0.1em] text-[#71717A] block mb-1">
+                        Current Password
+                      </label>
+                      <div className="relative">
+                        <Lock className="w-4 h-4 text-[#71717A] absolute left-3 top-1/2 -translate-y-1/2" />
+                        <input
+                          type={showPasswords ? 'text' : 'password'}
+                          value={currentPassword}
+                          onChange={(e) => setCurrentPassword(e.target.value)}
+                          placeholder="Enter current password"
+                          autoComplete="current-password"
+                          className="w-full border border-[#D4D2CC] pl-9 pr-10 py-2 text-sm focus:outline-none focus:border-[#111113]"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="text-xs font-semibold uppercase tracking-[0.1em] text-[#71717A] block mb-1">
+                      {hasPasswordProvider ? 'New Password' : 'Create Glittarz Password (Optional)'}
+                    </label>
+                    <div className="relative">
+                      <KeyRound className="w-4 h-4 text-[#71717A] absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type={showPasswords ? 'text' : 'password'}
+                        value={newPassword}
+                        onChange={(e) => setNewPassword(e.target.value)}
+                        placeholder="Minimum 8 characters"
+                        autoComplete="new-password"
+                        className="w-full border border-[#D4D2CC] pl-9 pr-10 py-2 text-sm focus:outline-none focus:border-[#111113]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPasswords((v) => !v)}
+                        aria-label={showPasswords ? 'Hide passwords' : 'Show passwords'}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#71717A] hover:text-[#111113] cursor-pointer"
+                      >
+                        {showPasswords ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="text-xs font-semibold uppercase tracking-[0.1em] text-[#71717A] block mb-1">
+                      Confirm New Password
+                    </label>
+                    <input
+                      type={showPasswords ? 'text' : 'password'}
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      placeholder="Re-enter new password"
+                      autoComplete="new-password"
+                      className="w-full border border-[#D4D2CC] px-3 py-2 text-sm focus:outline-none focus:border-[#111113]"
+                    />
+                  </div>
+
+                  {securityError && (
+                    <div className="p-3 bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#991B1B] leading-relaxed">
+                      {securityError}
+                    </div>
+                  )}
+                  {securitySuccess && (
+                    <div className="p-3 bg-[#F0FDF4] border border-[#BBF7D0] text-xs text-[#166534] leading-relaxed">
+                      {securitySuccess}
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-3 pt-1">
+                    <button
+                      type="submit"
+                      disabled={securityBusy}
+                      className="px-5 py-2.5 bg-[#111113] text-white hover:bg-[#F2B529] hover:text-[#000000] text-xs font-semibold uppercase tracking-[0.1em] transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      {securityBusy
+                        ? 'Updating...'
+                        : hasPasswordProvider
+                          ? 'Change Password'
+                          : 'Set Account Password'}
+                    </button>
+
+                    {hasPasswordProvider && (
+                      <button
+                        type="button"
+                        disabled={securityBusy}
+                        onClick={handleSendResetEmail}
+                        className="px-4 py-2.5 border border-[#111113] text-[#111113] hover:bg-[#FAF9F6] text-xs font-semibold uppercase tracking-[0.08em] cursor-pointer disabled:opacity-50"
+                      >
+                        Send Reset Email
+                      </button>
+                    )}
+
+                    {!hasGoogleProvider && (
+                      <button
+                        type="button"
+                        disabled={securityBusy}
+                        onClick={handleLinkGoogle}
+                        className="px-4 py-2.5 border border-[#111113] text-[#111113] hover:bg-[#FAF9F6] text-xs font-semibold uppercase tracking-[0.08em] cursor-pointer disabled:opacity-50"
+                      >
+                        Connect Google Account
+                      </button>
+                    )}
+                  </div>
+                </form>
+              </div>
+            </div>
           )}
         </div>
       )}
