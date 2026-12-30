@@ -355,13 +355,13 @@ export function Header({
 
       {/* Main Sticky Temu-Matched Commerce Header */}
       <div className="sticky top-0 z-40 bg-white text-[#111113] border-b border-[#E5E3DD]">
-        <div className="max-w-[1280px] mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-3 lg:gap-5">
+        <div className="max-w-[1280px] mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-3 lg:gap-5">
           {/* Left: Mobile Menu + Brand Mark + Temu-Style Categories Dropdown Trigger */}
-          <div className="flex items-center gap-2.5 lg:gap-4 shrink-0">
+          <div className="flex items-center gap-2 lg:gap-4 shrink-0 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen((prev) => !prev)}
-              className="lg:hidden p-2 text-[#111113] hover:text-[#8A5B06] min-w-[40px] min-h-[40px] flex items-center justify-center cursor-pointer"
+              className="lg:hidden p-1.5 text-[#111113] hover:text-[#8A5B06] min-w-[40px] min-h-[40px] flex items-center justify-center cursor-pointer"
               aria-label={mobileMenuOpen ? 'Close categories and menu' : 'Open categories and menu'}
               aria-expanded={mobileMenuOpen}
             >
@@ -378,7 +378,7 @@ export function Header({
                 src={BRAND_LOGO_PATH}
                 alt="The Marketplace — Quality. Value. Delivered."
                 referrerPolicy="no-referrer"
-                className="h-8 sm:h-9 w-auto object-contain block"
+                className="h-7 sm:h-9 w-auto object-contain block"
               />
             </button>
 
@@ -413,8 +413,8 @@ export function Header({
             </div>
           </div>
 
-          {/* Center: Temu-Style Pill Search Bar with Dark Circular Magnifier Button */}
-          <div className="flex-1 max-w-[520px] relative">
+          {/* Center: Desktop/Tablet Temu-Style Pill Search Bar */}
+          <div className="hidden md:block flex-1 max-w-[520px] min-w-0 relative">
             <form
               onSubmit={handleSearchSubmit}
               className="flex items-center w-full h-10 bg-white border-[1.8px] border-[#111113] rounded-full pl-4 pr-1 focus-within:ring-2 focus-within:ring-[#F2B529]/50 transition-shadow"
@@ -741,6 +741,40 @@ export function Header({
           </div>
         </div>
 
+        {/* Mobile Full-Width Pill Search Bar (fits cleanly on 320px+ screens without zooming) */}
+        <div className="md:hidden px-3 pb-2.5">
+          <form
+            onSubmit={handleSearchSubmit}
+            className="flex items-center w-full h-10 bg-white border-[1.6px] border-[#111113] rounded-full pl-3.5 pr-1"
+          >
+            <input
+              type="text"
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              placeholder="Search products or categories..."
+              aria-label="Search Glittarz marketplace"
+              className="flex-1 min-w-0 bg-transparent text-base text-[#111113] placeholder:text-[#71717A] focus:outline-none pr-2"
+            />
+            {searchInput && (
+              <button
+                type="button"
+                onClick={() => setSearchInput('')}
+                aria-label="Clear search"
+                className="p-1 text-[#71717A] hover:text-[#111113] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+            <button
+              type="submit"
+              aria-label="Search products"
+              className="w-9 h-8 rounded-full bg-[#111113] text-white flex items-center justify-center shrink-0 cursor-pointer"
+            >
+              <Search className="w-4 h-4" strokeWidth={2.2} />
+            </button>
+          </form>
+        </div>
+
         {/* Desktop Temu-Style 2-Pane Interactive Categories Mega Menu */}
         {megaOpen && activeCategory && (
           <div
@@ -832,7 +866,7 @@ export function Header({
                                   src={cover.src}
                                   alt={activeCategory.name}
                                   referrerPolicy="no-referrer"
-                                  className={`w-full h-full group-hover:scale-105 transition-transform duration-200 ${
+                                  className={`w-full h-full ${
                                     cover.fit === 'contain' ? 'object-contain p-2 bg-white' : 'object-cover'
                                   }`}
                                 />
@@ -865,7 +899,7 @@ export function Header({
                                   src={thumb.src}
                                   alt={sub}
                                   referrerPolicy="no-referrer"
-                                  className={`w-full h-full group-hover:scale-105 transition-transform duration-200 ${
+                                  className={`w-full h-full ${
                                     thumb.fit === 'contain' ? 'object-contain p-2 bg-white' : 'object-cover'
                                   }`}
                                 />
@@ -919,7 +953,7 @@ export function Header({
 
       {/* Mobile Temu-Style 2-Column Category Browser & Portal Drawer */}
       {mobileMenuOpen && (
-        <div className="lg:hidden fixed inset-x-0 top-16 bottom-0 bg-white z-50 flex flex-col border-t border-[#E5E3DD]">
+        <div className="lg:hidden fixed inset-x-0 top-[106px] sm:top-[114px] md:top-16 bottom-0 bg-white z-50 flex flex-col border-t border-[#E5E3DD]">
           {/* Quick Portal Strip */}
           <div className="px-4 py-2.5 bg-[#000000] text-white flex items-center gap-4 overflow-x-auto text-xs font-medium shrink-0">
             <button

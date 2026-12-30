@@ -107,7 +107,7 @@ export function CategorySlideCard({
                   alt={`${category.name} — ${slide.label}`}
                   referrerPolicy="no-referrer"
                   loading="lazy"
-                  className={`w-full h-full transition-transform duration-300 group-hover:scale-[1.03] ${
+                  className={`w-full h-full ${
                     slide.fit === 'contain' ? 'object-contain p-3 bg-white' : 'object-cover'
                   }`}
                 />

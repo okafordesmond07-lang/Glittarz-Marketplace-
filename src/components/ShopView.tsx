@@ -476,7 +476,7 @@ export function ShopView({
                             categoryId={product.categoryId}
                             title={product.name}
                             sku={product.sku}
-                            className="w-full h-full group-hover:scale-[1.03] transition-transform duration-300"
+                            className="w-full h-full"
                           />
                         </button>
                         {discountPct > 0 && (

@@ -179,7 +179,7 @@ export function HomeView({
                         categoryId={product.categoryId}
                         title={product.name}
                         sku={product.sku}
-                        className="w-full h-full group-hover:scale-[1.03] transition-transform duration-300"
+                        className="w-full h-full"
                       />
                     </button>
                     {discountPct > 0 && (
@@ -254,7 +254,7 @@ export function HomeView({
   };
 
   return (
-    <div className="bg-[#FAF9F6]">
+    <div className="bg-[#FAF9F6] overflow-x-clip">
       {/* Obsidian Editorial Hero */}
       <section className="bg-[#000000] text-white border-b border-white/10">
         <div className="max-w-[1240px] mx-auto px-4 sm:px-6 py-14 sm:py-20 grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
@@ -406,7 +406,7 @@ export function HomeView({
                         alt={cat.name}
                         referrerPolicy="no-referrer"
                         loading="lazy"
-                        className={`w-full h-full ${fit} group-hover:scale-105 transition-transform duration-300`}
+                        className={`w-full h-full ${fit}`}
                       />
                     ) : (
                       <ProductVisual
@@ -502,7 +502,7 @@ export function HomeView({
                       src={item.imageUrl}
                       alt={item.label}
                       referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                      className="w-full h-full object-cover"
                     />
                     <span className="absolute top-2.5 left-2.5 bg-[#000000] text-[#F2B529] text-[10px] font-semibold uppercase tracking-[0.12em] px-2 py-0.5">
                       Draft &middot; Coming Soon
